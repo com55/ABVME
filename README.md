@@ -47,7 +47,7 @@ Easy to use like [AssetStudio](https://github.com/Perfare/AssetStudio), but focu
 - **Open Recent** - Reopen one of the last ten sets of files from the File menu
 - **Drag & Drop**
   - Drop files anywhere on the window (table, preview, and empty space all count)
-  - AssetBundles open directly in an empty workspace. With files already open, choose **Add to Open Files**, **Open New Set**, or **Cancel**
+  - AssetBundles open directly in an empty workspace. With files already open, choose **Add Files**, **Open New**, or **Cancel**
   - Other files replace the selected asset
 - **Open from Explorer** - Selecting multiple bundle files and opening them loads everything into one window (launches within ~500ms are merged)
 - **Shortcuts** - `Ctrl+O`, `Ctrl+Shift+O`, `Ctrl+Shift+S`, `Ctrl+R`, `Ctrl+E`, `Ctrl+Q`
