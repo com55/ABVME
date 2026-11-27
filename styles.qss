@@ -178,6 +178,9 @@ QMenu::item:selected {
     background-position: left;
     border: 1px solid #007acc;
 }
+QMenu#openRecentMenu::item {
+    background-image: none;
+}
 QMenu::item:disabled {
     color: #6a6a6a;
 }

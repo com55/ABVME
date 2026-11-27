@@ -84,6 +84,25 @@ class WorkspaceChangesTests(unittest.TestCase):
         reread.clear_recent_files()
         self.assertEqual(vm.recent_file_sets(), [])
 
+    def test_recent_menu_keeps_long_labels_compact_and_opens_full_paths(self):
+        paths = [
+            f"/bundles/characters/ch0339/{'long-character-asset-name-' * 5}{index}.bundle"
+            for index in range(4)
+        ]
+        menu = self.window.recent_menu
+        with (
+            patch.object(self.window.viewmodel, "recent_file_sets", return_value=[paths]),
+            patch.object(self.window, "_open_recent") as open_recent,
+        ):
+            self.window._populate_recent_menu()
+            action = menu.actions()[0]
+            self.assertIn("…", action.text())
+            self.assertTrue(action.text().endswith(" (+2)"))
+            self.assertLessEqual(menu.fontMetrics().horizontalAdvance(action.text()), 340)
+            self.assertFalse(menu.toolTipsVisible())
+            action.trigger()
+            open_recent.assert_called_once_with(paths)
+
     def test_mixed_export_skips_unsupported_and_disambiguates_filenames(self):
         vm = self.window.viewmodel
         first, second = (Mock(spec=AssetInfo) for _ in range(2))

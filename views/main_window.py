@@ -233,6 +233,7 @@ class ABVMEMainWindow(QMainWindow):
         self._file_menu.addAction(self.open_folder_action)
 
         self.recent_menu = self._file_menu.addMenu("Open Recent")
+        self.recent_menu.setObjectName("openRecentMenu")
         self.recent_menu.menuAction().setIcon(_menu_icon())
         self.recent_menu.aboutToShow.connect(self._populate_recent_menu)
 
@@ -700,14 +701,22 @@ class ABVMEMainWindow(QMainWindow):
         if not recent:
             self.recent_menu.addAction("No recent files").setEnabled(False)
             return
+        metrics = self.recent_menu.fontMetrics()
         for paths in recent:
-            label = ", ".join(Path(path).name for path in paths[:2])
-            if len(paths) > 2:
-                label += f" (+{len(paths) - 2})"
-            action = self.recent_menu.addAction(label.replace("&", "&&"))
-            action.setToolTip("\n".join(paths))
+            names = [Path(path).name for path in paths[:2]]
+            suffix = f" (+{len(paths) - len(names)})" if len(paths) > len(names) else ""
+            separator = ", "
+            budget = 340 - metrics.horizontalAdvance(suffix)
+            if metrics.horizontalAdvance(separator.join(names)) > budget:
+                if len(names) == 2:
+                    budget -= metrics.horizontalAdvance(separator)
+                names = [
+                    metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, budget // len(names))
+                    for name in names
+                ]
+            label = (separator.join(names) + suffix).replace("&", "&&")
+            action = self.recent_menu.addAction(label)
             action.triggered.connect(lambda checked=False, paths=paths: self._open_recent(paths))
-        self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.addSeparator()
         self.recent_menu.addAction("Clear Recent", self.viewmodel.clear_recent_files)
 
