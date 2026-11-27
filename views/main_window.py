@@ -233,7 +233,6 @@ class ABVMEMainWindow(QMainWindow):
         self._file_menu.addAction(self.open_folder_action)
 
         self.recent_menu = self._file_menu.addMenu("Open Recent")
-        self.recent_menu.setObjectName("openRecentMenu")
         self.recent_menu.menuAction().setIcon(_menu_icon())
         self.recent_menu.aboutToShow.connect(self._populate_recent_menu)
 
@@ -699,7 +698,7 @@ class ABVMEMainWindow(QMainWindow):
         self.recent_menu.clear()
         recent = self.viewmodel.recent_file_sets()
         if not recent:
-            self.recent_menu.addAction("No recent files").setEnabled(False)
+            self.recent_menu.addAction(_menu_icon(), "No recent files").setEnabled(False)
             return
         metrics = self.recent_menu.fontMetrics()
         for paths in recent:
@@ -715,10 +714,10 @@ class ABVMEMainWindow(QMainWindow):
                     for name in names
                 ]
             label = (separator.join(names) + suffix).replace("&", "&&")
-            action = self.recent_menu.addAction(label)
+            action = self.recent_menu.addAction(_menu_icon(), label)
             action.triggered.connect(lambda checked=False, paths=paths: self._open_recent(paths))
         self.recent_menu.addSeparator()
-        self.recent_menu.addAction("Clear Recent", self.viewmodel.clear_recent_files)
+        self.recent_menu.addAction(_menu_icon(), "Clear Recent", self.viewmodel.clear_recent_files)
 
     def _open_recent(self, paths: list[str]) -> None:
         missing = [path for path in paths if not Path(path).is_file()]

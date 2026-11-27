@@ -100,6 +100,9 @@ class WorkspaceChangesTests(unittest.TestCase):
             self.assertTrue(action.text().endswith(" (+2)"))
             self.assertLessEqual(menu.fontMetrics().horizontalAdvance(action.text()), 340)
             self.assertFalse(menu.toolTipsVisible())
+            for item in menu.actions():
+                if not item.isSeparator():
+                    self.assertFalse(item.icon().isNull())
             action.trigger()
             open_recent.assert_called_once_with(paths)
 
