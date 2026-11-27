@@ -1006,7 +1006,7 @@ class ABVMEMainWindow(QMainWindow):
         )
         box.setDefaultButton(yes_btn)
         self._front_dialog(box)
-        self._pin_options_button_left(box, options_btn, yes_btn, no_btn)
+        self._pin_confirmation_button_left(box, options_btn, yes_btn, no_btn)
         # QMessageBox may ignore setMinimumSize; nudge size after layout for a
         # roomier Options… row (best-effort; native styles can still clamp).
         hint = box.sizeHint()
@@ -1015,7 +1015,7 @@ class ABVMEMainWindow(QMainWindow):
         box.setMinimumSize(target_w, target_h)
         box.resize(target_w, target_h)
         # Pin again after resize in case the button box relayouts.
-        self._pin_options_button_left(box, options_btn, yes_btn, no_btn)
+        self._pin_confirmation_button_left(box, options_btn, yes_btn, no_btn)
         result = box.exec()
         clicked = box.clickedButton()
         if clicked is options_btn:
@@ -1025,13 +1025,13 @@ class ABVMEMainWindow(QMainWindow):
         return "no"
 
     @staticmethod
-    def _pin_options_button_left(
+    def _pin_confirmation_button_left(
         box: QMessageBox,
-        options_btn: QPushButton,
-        yes_btn: QPushButton,
-        no_btn: QPushButton,
+        left_button: QPushButton,
+        first_choice: QPushButton,
+        second_choice: QPushButton,
     ) -> None:
-        """Force row order: Options… | stretch | Yes | No."""
+        """Place the secondary button at the left and the choices at the right."""
         button_box = box.findChild(QDialogButtonBox)
         if button_box is None:
             return
@@ -1040,10 +1040,11 @@ class ABVMEMainWindow(QMainWindow):
             return
         while layout.count():
             layout.takeAt(0)
-        layout.addWidget(options_btn)
+        layout.addWidget(left_button)
         layout.addStretch(1)
-        layout.addWidget(yes_btn)
-        layout.addWidget(no_btn)
+        layout.addWidget(first_choice)
+        layout.addWidget(second_choice)
+        layout.activate()
 
     def _show_texture_replace_dialog(
         self,
@@ -1332,41 +1333,27 @@ class ABVMEMainWindow(QMainWindow):
     def _offer_bundle_drop(self, paths: list[str]) -> None:
         if self._bundle_drop_dialog is not None:
             return
-        dialog = QDialog(self)
-        self._bundle_drop_dialog = dialog
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        dialog.setWindowTitle("Open Dropped Bundles")
+        box = QMessageBox(self)
+        self._bundle_drop_dialog = box
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Open Dropped Bundles")
+        box.setText("How should ABVME open the dropped bundles?")
+        cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+        new_button = box.addButton("Open New", QMessageBox.ButtonRole.ActionRole)
+        add_button = box.addButton("Add Files", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(add_button)
+        box.setEscapeButton(cancel_button)
 
-        layout = QVBoxLayout(dialog)
-        prompt = QLabel("How should ABVME open the dropped bundles?")
-        prompt.setMinimumHeight(prompt.sizeHint().height())
-        layout.addWidget(prompt)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(16)
-        buttons = QHBoxLayout()
-        cancel_button = QPushButton("Cancel")
-        new_button = QPushButton("Open New")
-        add_button = QPushButton("Add Files")
-        add_button.setDefault(True)
-        buttons.addWidget(cancel_button)
-        buttons.addStretch()
-        buttons.addWidget(new_button)
-        buttons.addWidget(add_button)
-        layout.addLayout(buttons)
-        dialog.setMinimumWidth(480)
+        def open_chosen_bundles() -> None:
+            self._bundle_drop_dialog = None
+            clicked = box.clickedButton()
+            if clicked in (new_button, add_button):
+                self._open_bundle_paths(paths, append=clicked is add_button)
 
-        def open_chosen_bundles(append: bool) -> None:
-            dialog.accept()
-            self._open_bundle_paths(paths, append=append)
-
-        cancel_button.clicked.connect(dialog.reject)
-        add_button.clicked.connect(lambda: open_chosen_bundles(True))
-        new_button.clicked.connect(lambda: open_chosen_bundles(False))
-        dialog.finished.connect(lambda: setattr(self, "_bundle_drop_dialog", None))
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
+        box.finished.connect(open_chosen_bundles)
+        self._front_dialog(box)
+        self._pin_confirmation_button_left(box, cancel_button, new_button, add_button)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
