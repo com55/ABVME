@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -113,7 +113,7 @@ class AboutDialog(QDialog):
 
     def _sync_updates_link_label(self) -> None:
         text = _READY_LABEL if self._pending_update is not None else _CHECK_LABEL
-        self.updates_link.setText(f'<a href="#updates">{text}</a>')
+        self.updates_link.setText(text)
 
     def _build_info_tab(self) -> QWidget:
         page = QWidget()
@@ -127,17 +127,15 @@ class AboutDialog(QDialog):
         page_layout.addWidget(self.description_label)
 
         self.product_name_value = self._panel_label(APP_NAME)
-        self.repo_link = self._panel_label(f'<a href="{REPO_URL}">Repository</a>')
-        self.repo_link.setOpenExternalLinks(True)
-        self.version_value = self._panel_label(app_version())
-        self.updates_link = self._panel_label(f'<a href="#updates">{_CHECK_LABEL}</a>')
-        self.updates_link.setOpenExternalLinks(False)
-        self.updates_link.linkActivated.connect(self._on_updates_clicked)
-        self.author_name_label = self._panel_label(AUTHOR_NAME)
-        self.author_link = self._panel_label(
-            f'<a href="{AUTHOR_GITHUB_URL}">GitHub page</a>'
+        self.repo_link = self._panel_link(
+            "Repository", lambda: QDesktopServices.openUrl(QUrl(REPO_URL))
         )
-        self.author_link.setOpenExternalLinks(True)
+        self.version_value = self._panel_label(app_version())
+        self.updates_link = self._panel_link(_CHECK_LABEL, self._on_updates_clicked)
+        self.author_name_label = self._panel_label(AUTHOR_NAME)
+        self.author_link = self._panel_link(
+            "GitHub page", lambda: QDesktopServices.openUrl(QUrl(AUTHOR_GITHUB_URL))
+        )
 
         page_layout.addWidget(self._page_label("Version", heading=True))
         self.info_grid = self._info_grid()
@@ -166,7 +164,7 @@ class AboutDialog(QDialog):
         page_layout.addStretch()
         return page
 
-    def _on_updates_clicked(self, _link: str) -> None:
+    def _on_updates_clicked(self) -> None:
         if self._pending_update is not None:
             self._open_update_dialog(self._pending_update)
             return
@@ -247,19 +245,35 @@ class AboutDialog(QDialog):
         label.setStyleSheet(f"background-color: {_PANEL_BG}; border: none;")
         return label
 
+    def _panel_link(self, text: str, activate: Callable[[], object]) -> QPushButton:
+        button = QPushButton(text)
+        button.setFlat(True)
+        button.setAutoDefault(False)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet(
+            "QPushButton {"
+            f"background-color: {_PANEL_BG}; color: #4fc3f7; text-decoration: underline;"
+            "border: 1px solid transparent; border-radius: 0; padding: 0; min-width: 0;"
+            "} QPushButton:hover, QPushButton:focus { color: #a5e2ff; }"
+            "QPushButton:focus { border-color: #4fc3f7; }"
+        )
+        # Give each grid row the height Qt calculated from the actual font.
+        button.setMinimumHeight(button.sizeHint().height())
+        button.clicked.connect(activate)
+        return button
+
     def _add_info_row(
         self,
         grid: QGridLayout,
         row: int,
         label: str,
         value: QLabel,
-        link: QLabel | None = None,
+        link: QPushButton | None = None,
     ) -> None:
         grid.addWidget(self._panel_label(label), row, 0)
         grid.addWidget(value, row, 1)
         if link is None:
             return
-        link.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(
             link,
             row,

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from models.asset_model import AssetInfo
 from models.core_model import ABVMECore
@@ -26,6 +26,17 @@ class WorkspaceChangesTests(unittest.TestCase):
         self.settings = QSettings(str(Path(directory.name) / "settings.ini"), QSettings.Format.IniFormat)
         self.window = ABVMEMainWindow(self.settings)
 
+    def test_file_menu_remains_available_during_load(self):
+        self.window._on_loading_started("Loading")
+        self.assertTrue(self.window.menuBar().isEnabled())
+        self.assertTrue(self.window._file_menu.isEnabled())
+        self.assertFalse(self.window.open_action.isEnabled())
+        self.assertFalse(self.window.centralWidget().isEnabled())
+
+        self.window._on_loading_finished("Finished")
+        self.assertTrue(self.window.open_action.isEnabled())
+        self.assertTrue(self.window.centralWidget().isEnabled())
+
     def test_append_bypasses_discard_confirmation(self):
         vm = self.window.viewmodel
         vm.core = Mock(spec=ABVMECore)
@@ -40,6 +51,21 @@ class WorkspaceChangesTests(unittest.TestCase):
             self.assertTrue(self.window._open_bundle_paths(["bundle.ab"], append=True))
             confirm.assert_called_once()
             load.assert_called_once_with(["bundle.ab"], append=True)
+
+    def test_drop_chooser_forwards_only_the_selected_mode(self):
+        with patch.object(self.window, "_open_bundle_paths") as open_bundles:
+            for label, append in (("Add to Open Files", True), ("Open New Set", False)):
+                self.window._offer_bundle_drop(["bundle.ab"])
+                box = self.app.activeModalWidget()
+                self.assertIsInstance(box, QMessageBox)
+                next(button for button in box.buttons() if button.text() == label).click()
+                open_bundles.assert_called_once_with(["bundle.ab"], append=append)
+                open_bundles.reset_mock()
+
+            self.window._offer_bundle_drop(["bundle.ab"])
+            box = self.app.activeModalWidget()
+            box.button(QMessageBox.StandardButton.Cancel).click()
+            open_bundles.assert_not_called()
 
     def test_recent_sets_are_persisted_bounded_and_deduplicated(self):
         vm = self.window.viewmodel

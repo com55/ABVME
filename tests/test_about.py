@@ -115,11 +115,15 @@ class AboutDialogTests(unittest.TestCase):
         self.assertEqual(self.dialog.version_value.text(), app_version())
         self.assertEqual(self.dialog.author_name_label.text(), AUTHOR_NAME)
         self.assertIn("Check for Updates", self.dialog.updates_link.text())
-        self.assertFalse(self.dialog.updates_link.openExternalLinks())
-        self.assertIn("Repository", self.dialog.repo_link.text())
-        self.assertIn(REPO_URL, self.dialog.repo_link.text())
-        self.assertTrue(self.dialog.repo_link.openExternalLinks())
-        self.assertIn(AUTHOR_GITHUB_URL, self.dialog.author_link.text())
+        self.assertEqual(self.dialog.repo_link.text(), "Repository")
+        self.assertEqual(self.dialog.author_link.text(), "GitHub page")
+        with patch("views.about_dialog.QDesktopServices.openUrl") as open_url:
+            self.dialog.repo_link.click()
+            self.dialog.author_link.click()
+        self.assertEqual(
+            [call.args[0].toString() for call in open_url.call_args_list],
+            [REPO_URL, AUTHOR_GITHUB_URL],
+        )
         self.assertIn("Unity Technologies", self.dialog.disclaimer_label.text())
 
     def test_info_tables_are_three_columns_with_links_on_the_right(self) -> None:
@@ -134,7 +138,7 @@ class AboutDialogTests(unittest.TestCase):
         )
         self.assertEqual(column, 2)
         self.assertTrue(
-            bool(self.dialog.updates_link.alignment() & Qt.AlignmentFlag.AlignRight)
+            bool(version_grid.itemAtPosition(1, 2).alignment() & Qt.AlignmentFlag.AlignRight)
         )
 
         _row, column, _rs, _cs = version_grid.getItemPosition(

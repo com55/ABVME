@@ -542,7 +542,6 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_loading_started(self, message: str):
         """Handle loading started"""
-        self.setEnabled(False)
         self._begin_background_task(message, show_progress=True)
 
     def _on_loading_progress(self, current: int, total: int, filename: str):
@@ -558,7 +557,6 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_loading_finished(self, message: str):
         """Handle loading finished"""
-        self.setEnabled(True)
         # Reset progress bar to busy indicator mode
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setTextVisible(False)
@@ -580,16 +578,14 @@ class ABVMEMainWindow(QMainWindow):
 
         has_assets = len(assets) > 0
         self.save_button.setEnabled(has_assets)
-        self.save_action.setEnabled(has_assets)
+        self.save_action.setEnabled(has_assets and not self._active_background_tasks)
 
     def _on_edit_started(self, message: str):
         """Handle edit started"""
-        self.setEnabled(False)
         self._begin_background_task(message)
 
     def _on_edit_finished(self, asset: AssetInfo, result: EditResult):
         """Handle edit finished"""
-        self.setEnabled(True)
         self._end_background_task()
         if result and result.is_success and asset:
             self._refresh_preview()
@@ -602,15 +598,15 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_selection_changed(self, count: int):
         """Handle selection changed"""
-        can_export = self.viewmodel.can_export_assets()
+        can_export = not self._active_background_tasks and self.viewmodel.can_export_assets()
         self.export_button.setEnabled(can_export)
         self.export_action.setEnabled(can_export)
         asset = self.viewmodel.get_single_selected_asset()
-        self.revert_action.setEnabled(bool(asset and asset.is_changed))
+        self.revert_action.setEnabled(bool(not self._active_background_tasks and asset and asset.is_changed))
 
         # Enable edit button only if exactly one editable asset is selected
         if count == 1:
-            can_edit = asset is not None and asset.is_editable
+            can_edit = not self._active_background_tasks and asset is not None and asset.is_editable
             self.edit_button.setEnabled(can_edit)
             self.replace_action.setEnabled(can_edit)
         else:
@@ -629,7 +625,6 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_save_started(self, message: str):
         """Handle save operation started"""
-        self.setEnabled(False)
         self._begin_background_task(message, show_progress=True)
 
     def _on_save_warning(self, message: str) -> None:
@@ -648,7 +643,6 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_save_finished(self, success: bool, message: str):
         """Handle save operation completed"""
-        self.setEnabled(True)
         self._end_background_task(message)
 
         if hasattr(self, "_save_dialog") and self._save_dialog:
@@ -1228,7 +1222,7 @@ class ABVMEMainWindow(QMainWindow):
         immediate: bool,
     ) -> None:
         paths = self._paths_from_mime(event.mimeData())
-        if not paths:
+        if not paths or self._active_background_tasks:
             event.ignore()
             return
         event.acceptProposedAction()
@@ -1283,23 +1277,12 @@ class ABVMEMainWindow(QMainWindow):
             if self.viewmodel.workspace_busy():
                 event.ignore()
                 return
-            append = False
+            paths = list(decision.file_paths)
             core = self.viewmodel.core
             if core and core.source_paths:
-                box = QMessageBox(self)
-                box.setWindowTitle("Open Dropped Bundles")
-                box.setText("Add the dropped bundles to the current list or open them as a new set?")
-                add_button = box.addButton("Add to Open Files", QMessageBox.ButtonRole.AcceptRole)
-                new_button = box.addButton("Open New Set", QMessageBox.ButtonRole.ActionRole)
-                box.addButton(QMessageBox.StandardButton.Cancel)
-                box.setDefaultButton(add_button)
-                box.exec()
-                clicked = box.clickedButton()
-                if clicked not in (add_button, new_button):
-                    event.ignore()
-                    return
-                append = clicked is add_button
-            if self._open_bundle_paths(list(decision.file_paths), append=append):
+                event.acceptProposedAction()
+                self._offer_bundle_drop(paths)
+            elif self._open_bundle_paths(paths):
                 event.acceptProposedAction()
             else:
                 event.ignore()
@@ -1326,6 +1309,24 @@ class ABVMEMainWindow(QMainWindow):
             return
 
         event.ignore()
+
+    def _offer_bundle_drop(self, paths: list[str]) -> None:
+        box = QMessageBox(self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setWindowTitle("Open Dropped Bundles")
+        box.setText("Add the dropped bundles to the current list or open them as a new set?")
+        add_button = box.addButton("Add to Open Files", QMessageBox.ButtonRole.AcceptRole)
+        new_button = box.addButton("Open New Set", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(add_button)
+
+        def open_chosen_bundles() -> None:
+            clicked = box.clickedButton()
+            if clicked in (add_button, new_button):
+                self._open_bundle_paths(paths, append=clicked is add_button)
+
+        box.finished.connect(open_chosen_bundles)
+        box.open()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -1376,6 +1377,16 @@ class ABVMEMainWindow(QMainWindow):
 
     # ===== Helper Methods =====
 
+    def _sync_workspace_controls(self) -> None:
+        enabled = self._active_background_tasks == 0
+        self.centralWidget().setEnabled(enabled)
+        self.open_action.setEnabled(enabled)
+        self.open_folder_action.setEnabled(enabled)
+        self.recent_menu.setEnabled(enabled)
+        self.show_all_action.setEnabled(enabled)
+        self.save_action.setEnabled(enabled and self.save_button.isEnabled())
+        self._on_selection_changed(len(self.viewmodel.selected_assets))
+
     def _begin_background_task(self, message: str, show_progress: bool = False):
         """Begin background task (show progress indicator)
 
@@ -1384,6 +1395,7 @@ class ABVMEMainWindow(QMainWindow):
             show_progress: If True, show progress bar with text (current/total format)
         """
         self._active_background_tasks += 1
+        self._sync_workspace_controls()
         self.progress_bar.setVisible(True)
         if show_progress:
             self.progress_bar.setTextVisible(True)
@@ -1396,6 +1408,7 @@ class ABVMEMainWindow(QMainWindow):
     def _end_background_task(self, message: str | None = None):
         """End background task (hide progress indicator if no more tasks)"""
         self._active_background_tasks = max(0, self._active_background_tasks - 1)
+        self._sync_workspace_controls()
         if self._active_background_tasks == 0:
             self.progress_bar.setVisible(False)
             if message:
