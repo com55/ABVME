@@ -1,0 +1,13 @@
+# fmod_toolkit selects its native library at runtime using this relative layout.
+- module-name: 'fmod_toolkit'
+  dlls:
+    - from_filenames:
+        relative_path: 'libfmod/Windows/x64'
+        prefixes:
+          - 'fmod'
+      when: 'win32 and arch_amd64'
+    - from_filenames:
+        relative_path: 'libfmod/Linux/x86_64'
+        prefixes:
+          - 'libfmod'
+      when: 'linux and arch_amd64'

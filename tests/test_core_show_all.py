@@ -34,7 +34,7 @@ class FilterAssetsByAvailableTypesTests(unittest.TestCase):
 
         self.assertEqual(
             [asset.obj_type for asset in result],
-            [ClassIDType.Texture2D, ClassIDType.TextAsset],
+            [ClassIDType.Texture2D, ClassIDType.Mesh, ClassIDType.TextAsset],
         )
 
     def test_filtered_result_is_a_copy(self):

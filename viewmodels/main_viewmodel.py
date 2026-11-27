@@ -3,7 +3,9 @@ Main ViewModel - MVVM Pattern
 Presentation logic and state management for the main window
 """
 
+import json
 import logging
+from os.path import normcase
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -20,6 +22,7 @@ from models.save_options import (
 )
 from models.texture_replace_options import TextureReplaceOptions
 from services import LoaderWorker, EditWorker, SaveWorker
+from utilities.drop_classifier import is_bundle_path
 from utilities.updater import UpdateInfo, update_info_from_json, update_info_to_json
 
 
@@ -28,7 +31,7 @@ log = logging.getLogger("ABVME")
 _LAST_OPEN_DIRECTORY_KEY = "last_open_directory"
 _LAST_UPDATE_CHECK_KEY = "last_update_check"
 _PENDING_UPDATE_KEY = "pending_update_json"
-_BUNDLE_SUFFIXES = {".bundle", ".unity3d"}
+_RECENT_FILES_KEY = "recent_file_sets"
 
 
 def desktop_directory() -> str:
@@ -112,48 +115,69 @@ class MainViewModel(QObject):
         self.edit_worker: Optional[EditWorker] = None
         self.save_worker: Optional[SaveWorker] = None
 
-    def load_files_from_paths(self, file_paths: list[str]):
-        """
-        Load bundle files from given paths
+    def recent_file_sets(self) -> list[list[str]]:
+        try:
+            entries = json.loads(self._settings.value(_RECENT_FILES_KEY, "[]", type=str))
+        except ValueError:
+            return []
+        return [
+            entry for entry in entries
+            if isinstance(entry, list) and entry and all(isinstance(path, str) for path in entry)
+        ] if isinstance(entries, list) else []
 
-        Args:
-            file_paths: List of file paths to load
-        """
-        self.loading_started.emit("Loading bundle files...")
+    def clear_recent_files(self) -> None:
+        self._settings.remove(_RECENT_FILES_KEY)
 
-        valid_files = [path for path in file_paths if Path(path).is_file()]
+    def _remember_recent_files(self, paths: list[str]) -> None:
+        paths = sorted(str(Path(path).resolve()) for path in paths)
+        recent = [entry for entry in self.recent_file_sets() if entry != paths]
+        self._settings.setValue(_RECENT_FILES_KEY, json.dumps([paths, *recent[:9]]))
+
+    def workspace_busy(self) -> bool:
+        return any(worker is not None and worker.isRunning() for worker in (
+            self.loader_worker, self.edit_worker, self.save_worker
+        )) or bool(self._batch_queue)
+
+    def load_files_from_paths(self, file_paths: list[str], *, append: bool = False) -> bool:
+        if self.workspace_busy():
+            self.status_message.emit("Wait for the current operation to finish.", logging.WARNING)
+            return False
+        valid_files = [str(Path(path).resolve()) for path in file_paths if Path(path).is_file()]
         if not valid_files:
-            self.status_message.emit(
-                "No valid bundle files were provided.", logging.WARNING
-            )
-            return
+            self.status_message.emit("No valid bundle files were provided.", logging.WARNING)
+            return False
 
         self.remember_open_directory_from_paths(valid_files)
-
-        # Create worker thread
-        self.loader_worker = LoaderWorker(ABVMECore(), valid_files)
+        core = self.core if append and self.core is not None else ABVMECore()
+        self.loader_worker = LoaderWorker(core, valid_files, append=append)
         self.loader_worker.progress.connect(self._on_loading_progress)
         self.loader_worker.finished.connect(self._on_loading_complete)
+        self.loading_started.emit("Adding bundle files..." if append else "Loading bundle files...")
         self.loader_worker.start()
+        return True
 
     def _on_loading_progress(self, current: int, total: int, filename: str):
         """Handle loading progress update"""
         self.loading_progress.emit(current, total, filename)
 
-    def _on_loading_complete(self, assets: list[AssetInfo]):
+    def _on_loading_complete(self):
         """Handle loading completion"""
-        self.core = self.loader_worker.core if self.loader_worker else None
-        if self.core:
-            self.assets = self.core.get_available_assets(show_all=self.show_all_objects)
-        else:
-            self.assets = assets
-
-        self.loading_finished.emit(f"Loaded {len(self.assets)} assets.")
+        worker = self.loader_worker
+        if worker is None:
+            return
+        if worker.error_message:
+            self.loading_finished.emit(f"Could not load bundles. {worker.error_message}")
+            return
+        if not worker.added_count:
+            message = "No new bundles were added." if worker.append else "No UnityFS bundles were loaded."
+            self.loading_finished.emit(message)
+            return
+        self.core = worker.core
+        self.assets = self.core.get_available_assets(show_all=self.show_all_objects)
+        paths = [path for source in self.core.source_paths for path in source]
+        self._remember_recent_files(paths)
+        self.loading_finished.emit(f"Loaded {len(self.assets)} assets from {len(paths)} bundle(s).")
         self.assets_loaded.emit(self.assets)
-
-        log.info(
-            f"Successfully loaded: {len(self.core.source_paths) if self.core else 0} files."
-        )
 
     def set_show_all_objects(self, enabled: bool) -> None:
         """Toggle whether the asset list includes every object type."""
@@ -297,7 +321,7 @@ class MainViewModel(QObject):
         files = [
             str(path)
             for path in folder.iterdir()
-            if path.is_file() and path.suffix.lower() in _BUNDLE_SUFFIXES
+            if path.is_file() and is_bundle_path(path)
         ]
         files.sort(key=lambda path: Path(path).name.lower())
         return files
@@ -335,15 +359,35 @@ class MainViewModel(QObject):
     def existing_export_destination_names(
         self, output_dir: Path, assets: list
     ) -> list[str]:
-        names = [
-            planned_export_filename(
-                name=getattr(asset, "name", "") or "",
-                container=getattr(asset, "container", "") or "",
-                path_id=str(getattr(asset, "path_id", "") or ""),
-            )
-            for asset in assets
-        ]
-        return self.existing_destination_names(output_dir, names)
+        return self.existing_destination_names(
+            output_dir, [name for _, name in self._plan_asset_exports(assets) if name]
+        )
+
+    def _plan_asset_exports(self, assets: list[AssetInfo]) -> list[tuple[AssetInfo, str | None]]:
+        plan = []
+        used_names = set()
+        for asset in assets:
+            if not getattr(asset, "is_exportable", True):
+                continue
+            try:
+                if isinstance(asset, AssetInfo):
+                    name = asset.export_filename()
+                else:
+                    name = planned_export_filename(
+                        name=asset.name, container=asset.container, path_id=str(asset.path_id)
+                    )
+            except Exception:
+                # Export will report the underlying asset error.
+                plan.append((asset, None))
+                continue
+            path = Path(name)
+            counter = 2
+            while normcase(name) in used_names:
+                name = f"{path.stem}_{counter}{path.suffix}"
+                counter += 1
+            used_names.add(normcase(name))
+            plan.append((asset, name))
+        return plan
 
     def can_edit_asset(self) -> bool:
         """Check if editing is possible (exactly one asset selected)"""
@@ -351,7 +395,7 @@ class MainViewModel(QObject):
 
     def can_export_assets(self) -> bool:
         """Check if export is possible (at least one asset selected)"""
-        return len(self.selected_assets) > 0
+        return any(asset.is_exportable for asset in self.selected_assets)
 
     def edit_asset(
         self,
@@ -370,7 +414,7 @@ class MainViewModel(QObject):
         Returns:
             True if edit started successfully, False otherwise
         """
-        if self.edit_worker and self.edit_worker.isRunning():
+        if self.workspace_busy():
             self.status_message.emit(
                 "Another replace is currently running.", logging.WARNING
             )
@@ -385,7 +429,7 @@ class MainViewModel(QObject):
         """Replace several assets one after another; reports one summary at the end."""
         if not jobs:
             return False
-        if self.edit_worker and self.edit_worker.isRunning():
+        if self.workspace_busy():
             self.status_message.emit(
                 "Another replace is currently running.", logging.WARNING
             )
@@ -511,10 +555,11 @@ class MainViewModel(QObject):
         """
         self.remember_output_directory(str(output_dir))
         successes = 0
-        total = len(assets)
+        plan = self._plan_asset_exports(assets)
+        total = len(plan)
 
-        for asset in assets:
-            result = asset.export(output_dir)
+        for asset, name in plan:
+            result = asset.export(output_dir, name)
             if result.is_success:
                 successes += 1
                 log.info(result.message or f"Exported {asset.name}")
@@ -545,6 +590,8 @@ class MainViewModel(QObject):
         Returns:
             Suggested filename string
         """
+        if asset.obj_type.name in ("Mesh", "Sprite", "AudioClip"):
+            return asset.export_filename()
         if asset.name and Path(asset.name).suffix:
             return asset.name
         elif asset.container:
@@ -568,7 +615,7 @@ class MainViewModel(QObject):
             Filter string or None if editing not supported
         """
         if asset.obj_type.name == "Texture2D":
-            return "Image Files (*.png *.jpg *.jpeg *.bmp *.tga *.dds);;All Files (*.*)"
+            return "Image Files (*.png *.jpg *.jpeg *.bmp *.tga *.dds)"
         elif asset.obj_type.name == "TextAsset":
             return "All Files (*.*)"
         return None
@@ -626,9 +673,9 @@ class MainViewModel(QObject):
             self.status_message.emit("No files loaded", logging.WARNING)
             return False
 
-        if self.save_worker and self.save_worker.isRunning():
+        if self.workspace_busy():
             self.status_message.emit(
-                "Another save is currently running.", logging.WARNING
+                "Wait for the current operation to finish.", logging.WARNING
             )
             return False
 
@@ -675,9 +722,9 @@ class MainViewModel(QObject):
             self.status_message.emit("No files loaded", logging.WARNING)
             return False
 
-        if self.save_worker and self.save_worker.isRunning():
+        if self.workspace_busy():
             self.status_message.emit(
-                "Another save is currently running.", logging.WARNING
+                "Wait for the current operation to finish.", logging.WARNING
             )
             return False
 
@@ -722,9 +769,9 @@ class MainViewModel(QObject):
             self.status_message.emit("No files loaded", logging.WARNING)
             return False
 
-        if self.save_worker and self.save_worker.isRunning():
+        if self.workspace_busy():
             self.status_message.emit(
-                "Another save is currently running.", logging.WARNING
+                "Wait for the current operation to finish.", logging.WARNING
             )
             return False
 

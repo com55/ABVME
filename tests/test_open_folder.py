@@ -104,7 +104,7 @@ class OpenFolderMenuTests(unittest.TestCase):
 
         self.assertEqual(
             labels,
-            ["Open Files...", "Open Folder...", "Save as...", "---", "Exit"],
+            ["Open Files...", "Open Folder...", "Open Recent", "Save as...", "---", "Exit"],
         )
 
     def test_open_folder_shortcut_is_ctrl_shift_o(self) -> None:

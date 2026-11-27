@@ -68,6 +68,8 @@ jobs:
           script-name: main.py
           mode: standalone
           enable-plugins: pyside6
+          include-qt-plugins: sensible,multimedia
+          user-package-configuration-file: packaging/abvme.nuitka-package.config.yml
           windows-console-mode: disable
           windows-icon-from-ico: assets/icon.ico
           file-description: ABVME
@@ -268,6 +270,8 @@ jobs:
           script-name: main.py
           mode: standalone
           enable-plugins: pyside6
+          include-qt-plugins: sensible,multimedia
+          user-package-configuration-file: packaging/abvme.nuitka-package.config.yml
           include-package: |
             UnityPy.resources
             utilities

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-OPEN_SUFFIXES = frozenset({".bundle", ".unity3d"})
+OPEN_SUFFIXES = frozenset({".bundle", ".unity3d", ".ab"})
 TEXTURE_REPLACE_SUFFIXES = frozenset({
     ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".dds",
 })
@@ -43,8 +43,7 @@ def _has_unityfs_header(path: Path) -> bool:
     return len(header) >= _UNITYFS_MIN_LENGTH and header[:7] == _UNITYFS_MAGIC
 
 
-def _is_open_file(path_str: str) -> bool:
-    path = Path(path_str)
+def is_bundle_path(path: Path) -> bool:
     if path.suffix.lower() in OPEN_SUFFIXES:
         return True
     return path.is_file() and _has_unityfs_header(path)
@@ -71,7 +70,7 @@ def classify_drop(
         return DropDecision(DropAction.REJECT, (), "Cannot drop", "No files")
 
     names = _display_names(files)
-    open_flags = tuple(_is_open_file(path) for path in files)
+    open_flags = tuple(is_bundle_path(Path(path)) for path in files)
 
     if all(open_flags):
         return DropDecision(DropAction.OPEN, files, "Open Asset Bundles", names)

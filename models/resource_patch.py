@@ -43,10 +43,10 @@ def apply_resource_patch(
     env,
     patched_data: dict[tuple[str, int], object] | None = None,
 ) -> list[str]:
-    """Mutate file_obj in place. Return warnings. Caller consumes captures after RESOURCE_PATCH / ORPHAN_CLEANUP.
+    """Mutate file_obj in place and return warnings. The caller owns the capture lifecycle.
 
     patched_data maps (source_path, path_id) to the Texture2D instance from Replace
-    (AssetInfo._readed_data). UnityPy 1.23 ObjectReader.read() does not return
+    (AssetInfo._readed_data). UnityPy ObjectReader.read() does not return
     post-save_typetree pixels; do not take image_data from a second read().
     """
     relevant = {key: cap for key, cap in captures.items() if key[0] == source_path}

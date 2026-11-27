@@ -497,10 +497,12 @@ class UnityPySecondReadTests(unittest.TestCase):
         core._all_assets = [asset]
         self.assertTrue(asset.edit_data(_image()).is_success)
 
+        file_obj.save.side_effect = lambda **_: _ress_bytes(file_obj.files[ress_name])
         with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "out.bundle"
             warnings = core._save_fileobj(
                 file_obj,
-                Path(td) / "out.bundle",
+                output,
                 "none",
                 source_path="bundle-a",
                 original_crc32=None,
@@ -508,13 +510,14 @@ class UnityPySecondReadTests(unittest.TestCase):
                 resource_patch_mode=ResourcePatchMode.RESOURCE_PATCH,
             )
 
+            self.assertEqual(output.read_bytes(), b"SIB1NEWIMG!!")
+
         self.assertEqual(warnings, [])
-        self.assertEqual(_ress_bytes(file_obj.files[ress_name]), b"SIB1NEWIMG!!")
+        self.assertEqual(_ress_bytes(file_obj.files[ress_name]), original)
         live = asset._readed_data
-        self.assertEqual(live.m_StreamData.path, ress_name)
-        self.assertEqual(live.m_StreamData.offset, 4)
-        self.assertEqual(live.m_StreamData.size, 8)
-        self.assertEqual(live.image_data, b"")
+        self.assertEqual(live.m_StreamData.path, "")
+        self.assertEqual(live.image_data, b"NEWIMG!!")
+        self.assertFalse(asset.has_unsaved_changes)
 
 
 class StreamCaptureRegisterTests(unittest.TestCase):
@@ -629,7 +632,7 @@ class StreamCaptureRegisterTests(unittest.TestCase):
 
 
 class EditDataCaptureTests(unittest.TestCase):
-    def test_second_replace_before_save_keeps_first_capture_then_consume(self) -> None:
+    def test_second_replace_keeps_original_capture_across_repeated_saves(self) -> None:
         core = ABVMECore()
         original = b"SIB1PATCHD"
         ress_name = "CAB-x.resS"
@@ -683,6 +686,7 @@ class EditDataCaptureTests(unittest.TestCase):
         self.assertEqual(core._stream_captures[("bundle-a", 1)].offset, 4)
         self.assertEqual(core._stream_captures[("bundle-a", 1)].size, 6)
 
+        file_obj.save.side_effect = lambda **_: _ress_bytes(file_obj.files[ress_name])
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "out.bundle"
             warnings = core._save_fileobj(
@@ -695,8 +699,8 @@ class EditDataCaptureTests(unittest.TestCase):
                 resource_patch_mode=ResourcePatchMode.RESOURCE_PATCH,
             )
             self.assertEqual(warnings, [])
-            self.assertEqual(core._stream_captures, {})
-            after_first = _ress_bytes(file_obj.files[ress_name])
+            self.assertEqual(core._stream_captures[("bundle-a", 1)].offset, 4)
+            after_first = out.read_bytes()
             self.assertEqual(after_first, b"SIB1NEWIMG!!")
 
             patched_state["image_data"] = b""
@@ -710,7 +714,8 @@ class EditDataCaptureTests(unittest.TestCase):
                 resource_patch_mode=ResourcePatchMode.RESOURCE_PATCH,
             )
             self.assertEqual(warnings2, [])
-            self.assertEqual(_ress_bytes(file_obj.files[ress_name]), after_first)
+            self.assertEqual(out.read_bytes(), after_first)
+            self.assertEqual(_ress_bytes(file_obj.files[ress_name]), original)
 
     def test_edit_data_after_resource_patch_sees_live_stream(self) -> None:
         core = ABVMECore()

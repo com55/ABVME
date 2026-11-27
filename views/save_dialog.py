@@ -343,7 +343,7 @@ class SaveDialog(QDialog):
             self,
             "Save As...",
             default_path,
-            "Asset Bundles (*.bundle *.unity3d);;All Files (*.*)",
+            "Asset Bundles (*.bundle *.unity3d *.ab);;All Files (*.*)",
         )
 
         if not save_path:

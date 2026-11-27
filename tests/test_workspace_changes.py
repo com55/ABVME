@@ -1,0 +1,72 @@
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
+
+from models.asset_model import AssetInfo
+from models.core_model import ABVMECore
+from views.main_window import ABVMEMainWindow
+
+
+class WorkspaceChangesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.settings = QSettings(str(Path(directory.name) / "settings.ini"), QSettings.Format.IniFormat)
+        self.window = ABVMEMainWindow(self.settings)
+
+    def test_append_bypasses_discard_confirmation(self):
+        vm = self.window.viewmodel
+        vm.core = Mock(spec=ABVMECore)
+        vm.core.count_unsaved_assets.return_value = 2
+        with (
+            patch.object(vm, "load_files_from_paths", return_value=True) as load,
+            patch.object(self.window, "_ask_yes_no", return_value=False) as confirm,
+        ):
+            self.assertFalse(self.window._open_bundle_paths(["bundle.ab"]))
+            confirm.assert_called_once()
+            load.assert_not_called()
+            self.assertTrue(self.window._open_bundle_paths(["bundle.ab"], append=True))
+            confirm.assert_called_once()
+            load.assert_called_once_with(["bundle.ab"], append=True)
+
+    def test_recent_sets_are_persisted_bounded_and_deduplicated(self):
+        vm = self.window.viewmodel
+        root = Path(self.settings.fileName()).parent
+        for index in range(12):
+            vm._remember_recent_files([str(root / f"{index}.bundle")])
+        pair = [str(root / name) for name in ("a.bundle", "b.bundle")]
+        vm._remember_recent_files(pair)
+        vm._remember_recent_files(pair[::-1])
+        reread = ABVMEMainWindow(self.settings).viewmodel
+        self.assertEqual(reread.recent_file_sets()[0], pair)
+        self.assertEqual(reread.recent_file_sets().count(pair), 1)
+        self.assertEqual(len(reread.recent_file_sets()), 10)
+        reread.clear_recent_files()
+        self.assertEqual(vm.recent_file_sets(), [])
+
+    def test_mixed_export_skips_unsupported_and_disambiguates_filenames(self):
+        vm = self.window.viewmodel
+        first, second = (Mock(spec=AssetInfo) for _ in range(2))
+        for asset in (first, second):
+            asset.is_exportable = True
+            asset.export_filename.return_value = "banner.png"
+            asset.export.return_value = SimpleNamespace(is_success=True, message="Exported")
+        unsupported = Mock(spec=AssetInfo)
+        unsupported.is_exportable = False
+        root = Path(self.settings.fileName()).parent
+        self.assertEqual(vm.export_multiple_assets([first, unsupported, second], root), (2, 2))
+        first.export.assert_called_once_with(root, "banner.png")
+        second.export.assert_called_once_with(root, "banner_2.png")
+        unsupported.export.assert_not_called()

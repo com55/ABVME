@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
 from PIL.Image import Image
 
 from views.components.photoviewer import PhotoViewer
-from models import AssetInfo, ResultStatus
+from models import AssetInfo
+from models.audio_preview import AudioPreview
+from models.mesh_preview import MeshPreview
 
 log = logging.getLogger("ABVME")
 
@@ -23,6 +25,8 @@ class PreviewPanelWidget(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._dump_asset: AssetInfo | None = None
+        self._audio_player = None
+        self._mesh_viewer = None
         self._setup_ui()
         
     def _setup_ui(self):
@@ -83,6 +87,7 @@ class PreviewPanelWidget(QWidget):
     def show_placeholder(self, message: str = "Select an asset from the list to view its preview."):
         """Show placeholder with message and clear dump editor (for no asset selected)"""
         self._dump_asset = None
+        self._clear_audio()
         self._show_preview_placeholder(message)
         self.dump_editor.clear()
         
@@ -91,15 +96,24 @@ class PreviewPanelWidget(QWidget):
         self.placeholder.setText(message)
         self.stack.setCurrentIndex(self.placeholder_index)
 
+    def _clear_audio(self) -> None:
+        if self._audio_player is not None:
+            self._audio_player.clear()
+
     def _on_tab_changed(self, index: int) -> None:
         if index == self.dump_tab_index:
+            if self._audio_player is not None:
+                self._audio_player.player.pause()
             self._fill_dump()
 
     def _fill_dump(self) -> None:
         if self._dump_asset is None:
             self.dump_editor.clear()
             return
-        self.dump_editor.setPlainText(self._dump_asset.get_dump_text())
+        try:
+            self.dump_editor.setPlainText(self._dump_asset.get_dump_text())
+        except Exception as exc:
+            self.dump_editor.setPlainText(f"Dump is unavailable.\n{exc}")
         
     def show_asset_preview(self, asset: AssetInfo):
         """
@@ -112,45 +126,43 @@ class PreviewPanelWidget(QWidget):
             self.show_placeholder("No asset selected")
             return
 
+        self._clear_audio()
+        self._dump_asset = asset
+        if self.tab_widget.currentIndex() == self.dump_tab_index:
+            self._fill_dump()
+        else:
+            self.dump_editor.clear()
+
         try:
-            self._dump_asset = asset
-            preview_result = asset.get_preview()
-            if self.tab_widget.currentIndex() == self.dump_tab_index:
-                self._fill_dump()
-            else:
-                self.dump_editor.clear()
+            result = asset.get_preview()
+            if not result.has_preview:
+                self._show_preview_placeholder(result.message or "Preview is unavailable.")
+            elif isinstance(result.data, Image):
+                self.image_viewer.setPhoto(result.data.toqpixmap())
+                self.stack.setCurrentWidget(self.image_viewer)
+            elif isinstance(result.data, AudioPreview):
+                if self._audio_player is None:
+                    from views.components.audio_player import AudioPlayer
 
-            is_previewable = (
-                preview_result.status == ResultStatus.COMPLETE
-                and preview_result.asset_type in ("Texture2D", "TextAsset")
-            )
-            if not is_previewable:
-                self._show_preview_placeholder("Preview is unavailable.")
-                log.info(
-                    f"Preview unavailable for {asset.obj_type.name} "
-                    f"(Status: {preview_result.status.value}): {preview_result.message}"
-                )
-                return
+                    self._audio_player = AudioPlayer(self.stack)
+                    self.stack.addWidget(self._audio_player)
+                self._audio_player.set_audio(result.data)
+                self.stack.setCurrentWidget(self._audio_player)
+            elif isinstance(result.data, MeshPreview):
+                if self._mesh_viewer is None:
+                    from views.components.mesh_viewer import MeshViewer
 
-            if preview_result.asset_type == "Texture2D":
-                # Data is PIL.Image
-                if preview_result.data and isinstance(preview_result.data, Image):
-                    self.image_viewer.setPhoto(preview_result.data.toqpixmap())
-                    self.stack.setCurrentIndex(self.image_index)
-                    log.info(f"Showing Texture2D preview: {asset.name}")
-                else:
-                    self._show_preview_placeholder("Preview is unavailable.")
+                    self._mesh_viewer = MeshViewer(self.stack)
+                    self.stack.addWidget(self._mesh_viewer)
+                self._mesh_viewer.set_mesh(result.data)
+                self.stack.setCurrentWidget(self._mesh_viewer)
+            elif result.asset_type == "TextAsset":
+                self.text_editor.setPlainText(str(result.data))
+                self.stack.setCurrentWidget(self.text_editor)
+        except Exception as exc:
+            log.warning("Could not preview %s: %s", asset.name, exc)
+            self._show_preview_placeholder(f"Preview is unavailable.\n{exc}")
 
-            elif preview_result.asset_type == "TextAsset":
-                # Data is str
-                self.text_editor.setPlainText(str(preview_result.data))
-                self.stack.setCurrentIndex(self.text_index)
-                log.info(f"Showing TextAsset preview: {asset.name}")
-
-        except Exception as e:
-            log.error(f"Error generating preview: {e}", exc_info=True)
-            self._show_preview_placeholder(f"An unexpected error occurred during preview:\n{str(e)}")
-            
     def get_preview_widgets(self) -> set[QWidget]:
         """Get set of widgets that can receive drops"""
         return {

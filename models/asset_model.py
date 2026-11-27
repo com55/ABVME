@@ -8,13 +8,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
+from io import IOBase
 from pathlib import Path
+import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Optional
 
 from PIL import Image as PILImage
 from PIL.Image import Image
 
+from .audio_preview import AudioPreview, read_audio_clip
+from .mesh_preview import MeshPreview, read_mesh
 from .save_options import StreamCapture
 from .texture_replace_options import TextureReplaceOptions, mipmap_count_for
 
@@ -26,7 +30,7 @@ if TYPE_CHECKING:
 @cache
 def _unity() -> SimpleNamespace:
     """Import UnityPy on first asset use, not when the window module loads."""
-    from UnityPy.classes import Mesh, TextAsset, Texture2D
+    from UnityPy.classes import AudioClip, Mesh, Sprite, SpriteAtlas, TextAsset, Texture2D
     from UnityPy.enums import ClassIDType
     from UnityPy.tools.extractor import exportMesh, exportTextAsset, exportTexture2D
 
@@ -35,12 +39,15 @@ def _unity() -> SimpleNamespace:
         Texture2D=Texture2D,
         TextAsset=TextAsset,
         Mesh=Mesh,
+        Sprite=Sprite,
+        SpriteAtlas=SpriteAtlas,
+        AudioClip=AudioClip,
         ClassIDType=ClassIDType,
         exportTextAsset=exportTextAsset,
         exportTexture2D=exportTexture2D,
         exportMesh=exportMesh,
         edit_types=edit_types,
-        export_types=edit_types,
+        export_types=(*edit_types, ClassIDType.Mesh, ClassIDType.Sprite, ClassIDType.AudioClip),
     )
 
 
@@ -64,7 +71,7 @@ class ResultStatus(str, Enum):
 class PreviewResult:
     """Result of asset preview generation"""
 
-    data: Image | str | None
+    data: Image | str | AudioPreview | MeshPreview | None
     asset_type: str
     status: ResultStatus = ResultStatus.COMPLETE
     parsed_data: str = ""
@@ -263,6 +270,7 @@ class AssetInfo:
         except (TypeError, ValueError):
             self.byte_size = 0
         self.is_changed: bool = False
+        self._revision = self._saved_revision = self._next_revision = 0
         self.is_editable: bool = self.obj_type in unity.edit_types
         self.is_exportable: bool = self.obj_type in unity.export_types
         self._readed_data = None
@@ -270,6 +278,28 @@ class AssetInfo:
         self._preview_data: Optional[PreviewResult] = None
         self._dump_text: Optional[str] = None
         self._register_stream_capture = register_stream_capture
+
+    @property
+    def has_unsaved_changes(self) -> bool:
+        return self._revision != self._saved_revision
+
+    def mark_saved(self) -> None:
+        self._saved_revision = self._revision
+
+    def revert(self) -> bool:
+        if not self.is_changed:
+            return False
+        self._obj.set_raw_data(None)
+        self.is_changed = False
+        self._revision = 0
+        self._readed_data = None
+        self._invalidate_preview()
+        return True
+
+    def _invalidate_preview(self) -> None:
+        self._stream_size = None
+        self._preview_data = None
+        self._dump_text = None
 
     def stream_size(self) -> int:
         """Bytes this object keeps in a .resS / .resource file (0 if none).
@@ -291,7 +321,8 @@ class AssetInfo:
     @property
     def total_size(self) -> int:
         """The object plus its streamed data: what the Size column shows."""
-        return self.byte_size + self.stream_size()
+        raw = self._obj.data if self.is_changed else None
+        return (len(raw) if raw is not None else self.byte_size) + self.stream_size()
 
     def _get_readed_data(self):
         """Lazy load and cache asset data"""
@@ -306,7 +337,7 @@ class AssetInfo:
         Generate preview data for the asset
         Returns appropriate data type based on asset type
         """
-        if self._preview_data:
+        if self._preview_data and self._preview_data.has_preview:
             return self._preview_data
 
         data = self._get_readed_data()
@@ -325,12 +356,24 @@ class AssetInfo:
                 data=data.m_Script, asset_type="TextAsset"
             )
         elif isinstance(data, unity.Mesh) and self.obj_type == unity.ClassIDType.Mesh:
+            self._preview_data = PreviewResult(data=read_mesh(data), asset_type="Mesh")
+        elif isinstance(data, unity.Sprite):
+            self._preview_data = PreviewResult(data=data.image, asset_type="Sprite")
+        elif isinstance(data, unity.SpriteAtlas):
+            image = None
+            for _, entry in data.m_RenderDataMap or []:
+                try:
+                    image = entry.texture.read().image
+                except Exception:
+                    continue
+                if image is not None:
+                    break
             self._preview_data = PreviewResult(
-                data=None,
-                asset_type="Mesh",
-                status=ResultStatus.UNSUPPORTED,
-                message="Preview is unavailable",
+                data=image, asset_type="SpriteAtlas",
+                message="The atlas texture is not in the open files." if image is None else "",
             )
+        elif isinstance(data, unity.AudioClip):
+            self._preview_data = PreviewResult(data=read_audio_clip(data), asset_type="AudioClip")
         else:
             self._preview_data = PreviewResult(
                 data=None,
@@ -344,16 +387,28 @@ class AssetInfo:
         """Lazy dump of parse_as_dict(); capped so huge clips do not freeze the UI."""
         if self._dump_text is not None:
             return self._dump_text
-        self._dump_text = format_object_dump(self._obj.parse_as_dict())
+        raw = self._obj.data if self.is_changed else None
+        if raw is None:
+            values = self._obj.parse_as_dict()
+        else:
+            from UnityPy.helpers import TypeTreeHelper
+            from UnityPy.streams import EndianBinaryReader
+
+            reader = EndianBinaryReader(raw, endian=self._obj.reader.endian)
+            values = TypeTreeHelper.read_typetree(
+                self._obj._get_typetree_node(), reader, as_dict=True,
+                assetsfile=self._obj.assets_file, byte_size=len(raw), check_read=False,
+            )
+        self._dump_text = format_object_dump(values)
         return self._dump_text
 
     def texture_replace_options(self) -> TextureReplaceOptions:
-        data = self._obj.read()
+        data = self._get_readed_data()
         return TextureReplaceOptions.from_texture(data)
 
     def edit_data(
         self,
-        new_data: Image | str | BinaryIO,
+        new_data: Image | str | Path | BinaryIO,
         texture_options: TextureReplaceOptions | None = None,
     ) -> EditResult:
         """
@@ -368,7 +423,6 @@ class AssetInfo:
             )
 
         if self.obj_type == unity.ClassIDType.Texture2D:
-            self._readed_data = None
             data = self._obj.read()
             try:
                 image_data = None
@@ -377,7 +431,7 @@ class AssetInfo:
                 elif isinstance(new_data, (str, Path)):
                     with PILImage.open(new_data) as img:
                         image_data = img.copy()
-                elif isinstance(new_data, BinaryIO):
+                elif isinstance(new_data, IOBase):
                     with PILImage.open(new_data) as img:
                         image_data = img.copy()
                 else:
@@ -448,7 +502,7 @@ class AssetInfo:
                 self.is_changed = True
                 result = EditResult(
                     status=ResultStatus.COMPLETE,
-                    data=data.image,
+                    data=image_data,
                     message="Texture2D replaced successfully.",
                 )
             except Exception as e:
@@ -459,24 +513,27 @@ class AssetInfo:
                     message=f"Failed to save texture: {str(e)}",
                 )
         else:
-            data = self._get_readed_data()
+            data = self._obj.read()
             if isinstance(data, unity.TextAsset):
                 try:
-                    if isinstance(new_data, str):
-                        if Path(new_data).exists():
-                            new_script_data = (
-                                Path(new_data)
-                                .read_bytes()
-                                .decode("utf-8", errors="surrogateescape")
-                            )
-                        else:
-                            new_script_data = new_data
-                    elif isinstance(new_data, BinaryIO):
+                    if isinstance(new_data, Path):
+                        new_script_data = new_data.read_bytes().decode("utf-8", errors="surrogateescape")
+                    elif isinstance(new_data, str):
+                        path = Path(new_data)
+                        try:
+                            is_file = path.is_file()
+                        except (OSError, ValueError):
+                            is_file = False
+                        new_script_data = (
+                            path.read_bytes().decode("utf-8", errors="surrogateescape")
+                            if is_file else new_data
+                        )
+                    elif isinstance(new_data, IOBase):
                         new_script_data = new_data.read().decode(
                             "utf-8", errors="surrogateescape"
                         )
                     else:
-                        result = EditResult(
+                        return EditResult(
                             status=ResultStatus.ERROR,
                             data=data.m_Script,
                             error=ValueError("Unsupported data type"),
@@ -484,6 +541,7 @@ class AssetInfo:
                         )
                     data.m_Script = new_script_data
                     data.save()
+                    self._readed_data = data
                     self.is_changed = True
                     result = EditResult(
                         status=ResultStatus.COMPLETE,
@@ -508,52 +566,70 @@ class AssetInfo:
                     message=f"Replace is not supported for {type(data).__name__}",
                 )
         if result.is_success:
-            self._preview_data = None
-            self._dump_text = None
+            self._next_revision += 1
+            self._revision = self._next_revision
+            self._invalidate_preview()
         return result
+
+    def export_filename(self, output_name: str | None = None) -> str:
+        forced_suffix = {"Mesh": ".obj", "Sprite": ".png"}.get(self.obj_type.name)
+        if self.obj_type.name == "AudioClip":
+            forced_suffix = self.get_preview().data.suffix
+        if output_name:
+            name = output_name
+        elif forced_suffix:
+            name = Path(self.container.replace("\\", "/")).name
+            if not name:
+                name = f"{self.name}_{self.path_id}"
+        else:
+            name = planned_export_filename(
+                name=self.name, container=self.container, path_id=self.path_id,
+            )
+        name = Path(name.replace("\\", "/")).name
+        name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).rstrip(". ") or f"asset_{self.path_id}"
+        if forced_suffix:
+            return str(Path(name).with_suffix(forced_suffix))
+        if not Path(name).suffix:
+            name += ".png" if self.obj_type.name == "Texture2D" else ".txt"
+        return name
 
     def export(
         self, output_dir: str | Path, output_name: Optional[str] = None
     ) -> ExportResult:
         """
         Export asset to file system
-        Supports Texture2D, TextAsset, and Mesh export
+        Export a supported asset to its native output format.
         """
-        obj_data = self._get_readed_data()
         unity = _unity()
-        if not isinstance(obj_data, (unity.TextAsset, unity.Texture2D, unity.Mesh)):
+        if not self.is_exportable:
             return ExportResult(
                 status=ResultStatus.UNSUPPORTED,
-                message=f"Export not supported for type: {type(obj_data).__name__}",
+                message=f"Export not supported for type: {self.obj_type.name}",
             )
 
         try:
             output_dir = Path(output_dir).resolve()
             output_dir.mkdir(parents=True, exist_ok=True)
 
-            file_name, file_extension = planned_export_parts(
-                name=self.name,
-                container=self.container,
-                path_id=self.path_id,
-                output_name=output_name,
-            )
-
-            full_path_no_ext = output_dir / file_name
-
-            # Call appropriate export function
+            obj_data = self._get_readed_data()
+            final_path = output_dir / self.export_filename(output_name)
+            stem = str(final_path.with_suffix(""))
+            suffix = final_path.suffix
             if isinstance(obj_data, unity.TextAsset):
-                unity.exportTextAsset(obj_data, str(full_path_no_ext), file_extension)
+                unity.exportTextAsset(obj_data, stem, suffix)
             elif isinstance(obj_data, unity.Texture2D):
-                unity.exportTexture2D(obj_data, str(full_path_no_ext), file_extension)
+                unity.exportTexture2D(obj_data, stem, suffix)
             elif isinstance(obj_data, unity.Mesh):
-                unity.exportMesh(obj_data, str(full_path_no_ext), file_extension)
-
-            final_path = full_path_no_ext.with_suffix(file_extension)
+                unity.exportMesh(obj_data, stem, suffix)
+            elif isinstance(obj_data, unity.Sprite):
+                self.get_preview().data.save(final_path, format="PNG")
+            elif isinstance(obj_data, unity.AudioClip):
+                final_path.write_bytes(self.get_preview().data.payload)
 
             return ExportResult(
                 status=ResultStatus.COMPLETE,
                 output_path=final_path,
-                message=f"Exported: {file_name}{file_extension}",
+                message=f"Exported: {final_path.name}",
             )
 
         except Exception as e:

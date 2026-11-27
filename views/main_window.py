@@ -12,6 +12,7 @@ from PySide6.QtCore import QMimeData
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
+    QCloseEvent,
     QDragEnterEvent,
     QDragLeaveEvent,
     QDragMoveEvent,
@@ -118,6 +119,7 @@ class ABVMEMainWindow(QMainWindow):
         # Create ViewModel
         self.viewmodel = MainViewModel(settings=settings)
         self._auto_fit_columns_on_load = True
+        self._displayed_core = None
         self._unitypy_warmup_thread: threading.Thread | None = None
         self._drop_overlay_warmed = False
 
@@ -229,6 +231,10 @@ class ABVMEMainWindow(QMainWindow):
         self.open_folder_action.triggered.connect(self._on_open_folder_clicked)
         self._file_menu.addAction(self.open_folder_action)
 
+        self.recent_menu = self._file_menu.addMenu("Open Recent")
+        self.recent_menu.menuAction().setIcon(_menu_icon())
+        self.recent_menu.aboutToShow.connect(self._populate_recent_menu)
+
         self.save_action = QAction("Save as...", self)
         self.save_action.setShortcut("Ctrl+Shift+S")
         self.save_action.setIcon(_menu_icon("assets/floppy-disk-regular.svg"))
@@ -250,6 +256,11 @@ class ABVMEMainWindow(QMainWindow):
         self.replace_action.setEnabled(False)
         self.replace_action.triggered.connect(self._on_edit_button_clicked)
         self._asset_menu.addAction(self.replace_action)
+
+        self.revert_action = self._asset_menu.addAction("Revert Changes...")
+        self.revert_action.setIcon(_menu_icon())
+        self.revert_action.setEnabled(False)
+        self.revert_action.triggered.connect(self._revert_selected_asset)
 
         self.export_action = QAction("Export...", self)
         self.export_action.setShortcut("Ctrl+E")
@@ -532,10 +543,6 @@ class ABVMEMainWindow(QMainWindow):
     def _on_loading_started(self, message: str):
         """Handle loading started"""
         self.setEnabled(False)
-        self._auto_fit_columns_on_load = True
-        self.asset_table.clear_table()
-        self.asset_table.apply_filter(clear=True)
-        self.preview_panel.show_placeholder()
         self._begin_background_task(message, show_progress=True)
 
     def _on_loading_progress(self, current: int, total: int, filename: str):
@@ -559,12 +566,17 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_assets_loaded(self, assets: list[AssetInfo]):
         """Handle assets loaded into table"""
-        self.asset_table.load_assets(assets, auto_fit=self._auto_fit_columns_on_load)
+        new_workspace = self._displayed_core is not self.viewmodel.core
+        selection = [] if new_workspace else self.asset_table.get_selected_assets()
+        if new_workspace:
+            self.asset_table.apply_filter(clear=True)
+        self._displayed_core = self.viewmodel.core
+        self.asset_table.load_assets(assets, auto_fit=new_workspace or self._auto_fit_columns_on_load)
         self._auto_fit_columns_on_load = False
-        self.preview_panel.show_placeholder(
-            "Select an asset from the list to view its preview."
-        )
+        self.preview_panel.show_placeholder()
         self.asset_table.apply_filter()
+        if selection:
+            self.asset_table.select_assets(selection)
 
         has_assets = len(assets) > 0
         self.save_button.setEnabled(has_assets)
@@ -572,14 +584,17 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_edit_started(self, message: str):
         """Handle edit started"""
+        self.setEnabled(False)
         self._begin_background_task(message)
 
     def _on_edit_finished(self, asset: AssetInfo, result: EditResult):
         """Handle edit finished"""
+        self.setEnabled(True)
         self._end_background_task()
         if result and result.is_success and asset:
             self._refresh_preview()
             self.asset_table.refresh_asset_display(asset)
+            self._on_selection_changed(len(self.viewmodel.selected_assets))
 
     def _on_export_completed(self, message: str, level: int):
         """Handle export completed"""
@@ -587,12 +602,14 @@ class ABVMEMainWindow(QMainWindow):
 
     def _on_selection_changed(self, count: int):
         """Handle selection changed"""
-        self.export_button.setEnabled(count > 0)
-        self.export_action.setEnabled(count > 0)
+        can_export = self.viewmodel.can_export_assets()
+        self.export_button.setEnabled(can_export)
+        self.export_action.setEnabled(can_export)
+        asset = self.viewmodel.get_single_selected_asset()
+        self.revert_action.setEnabled(bool(asset and asset.is_changed))
 
         # Enable edit button only if exactly one editable asset is selected
         if count == 1:
-            asset = self.viewmodel.get_single_selected_asset()
             can_edit = asset is not None and asset.is_editable
             self.edit_button.setEnabled(can_edit)
             self.replace_action.setEnabled(can_edit)
@@ -647,10 +664,10 @@ class ABVMEMainWindow(QMainWindow):
             self,
             "Select Asset Bundles",
             self.viewmodel.get_open_dialog_start_directory(),
-            "Asset Bundles (*.bundle *.unity3d);;All Files (*.*)",
+            "Asset Bundles (*.bundle *.unity3d *.ab);;All Files (*.*)",
         )
         if files:
-            self.viewmodel.load_files_from_paths(files)
+            self._open_bundle_paths(files)
 
     def _on_open_folder_clicked(self) -> None:
         directory = QFileDialog.getExistingDirectory(
@@ -680,7 +697,76 @@ class ABVMEMainWindow(QMainWindow):
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
-        self.viewmodel.load_files_from_paths(files)
+        self._open_bundle_paths(files)
+
+    def _populate_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        recent = self.viewmodel.recent_file_sets()
+        if not recent:
+            self.recent_menu.addAction("No recent files").setEnabled(False)
+            return
+        for paths in recent:
+            label = ", ".join(Path(path).name for path in paths[:2])
+            if len(paths) > 2:
+                label += f" (+{len(paths) - 2})"
+            action = self.recent_menu.addAction(label.replace("&", "&&"))
+            action.setToolTip("\n".join(paths))
+            action.triggered.connect(lambda checked=False, paths=paths: self._open_recent(paths))
+        self.recent_menu.setToolTipsVisible(True)
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction("Clear Recent", self.viewmodel.clear_recent_files)
+
+    def _open_recent(self, paths: list[str]) -> None:
+        missing = [path for path in paths if not Path(path).is_file()]
+        if missing:
+            QMessageBox.warning(
+                self, "Open Recent",
+                "Some files in this set are missing:\n" + "\n".join(missing),
+            )
+            return
+        self._open_bundle_paths(paths)
+
+    def _confirm_discard_changes(self, action: str) -> bool:
+        core = self.viewmodel.core
+        count = core.count_unsaved_assets() if core else 0
+        return not count or self._ask_yes_no(
+            "Discard Unsaved Changes?",
+            f"{count} asset(s) have unsaved changes. {action} will discard them. Continue?",
+            default_yes=False,
+        )
+
+    def _open_bundle_paths(self, paths: list[str], *, append: bool = False) -> bool:
+        if self.viewmodel.workspace_busy():
+            self._on_status_message("Wait for the current operation to finish.", logging.WARNING)
+            return False
+        if append:
+            return self.viewmodel.load_files_from_paths(paths, append=True)
+        if not self._confirm_discard_changes("Opening a new set"):
+            return False
+        return self.viewmodel.load_files_from_paths(paths)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.viewmodel.workspace_busy():
+            self._on_status_message("Wait for the current operation to finish.", logging.WARNING)
+            event.ignore()
+        elif self._confirm_discard_changes("Closing ABVME"):
+            super().closeEvent(event)
+        else:
+            event.ignore()
+
+    def _revert_selected_asset(self) -> None:
+        asset = self.viewmodel.get_single_selected_asset()
+        core = self.viewmodel.core
+        if self.viewmodel.workspace_busy() or not core or not asset or not asset.is_changed:
+            return
+        confirmed = self._ask_yes_no(
+            "Revert Changes?", f"Restore the original data for {asset.name or asset.path_id}?",
+            default_yes=False,
+        )
+        if confirmed and core.revert_asset(asset):
+            self.asset_table.refresh_asset_display(asset)
+            self._refresh_preview()
+            self._on_selection_changed(1)
 
     def _on_table_selection_changed(self, selected_assets: list[AssetInfo]):
         """Handle table selection changed"""
@@ -875,7 +961,7 @@ class ABVMEMainWindow(QMainWindow):
         box.raise_()
         box.activateWindow()
 
-    def _ask_yes_no(self, title: str, text: str) -> bool:
+    def _ask_yes_no(self, title: str, text: str, *, default_yes: bool = True) -> bool:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(title)
@@ -883,7 +969,8 @@ class ABVMEMainWindow(QMainWindow):
         box.setStandardButtons(
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
-        box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        buttons = QMessageBox.StandardButton
+        box.setDefaultButton(buttons.Yes if default_yes else buttons.No)
         self._front_dialog(box)
         return box.exec() == QMessageBox.StandardButton.Yes
 
@@ -1043,7 +1130,11 @@ class ABVMEMainWindow(QMainWindow):
     def _export_single_asset(self):
         """Export single selected asset"""
         asset = self.viewmodel.selected_assets[0]
-        suggested_name = self.viewmodel.get_suggested_export_filename(asset)
+        try:
+            suggested_name = self.viewmodel.get_suggested_export_filename(asset)
+        except Exception as exc:
+            self._on_status_message(f"Could not export {asset.name}: {exc}", logging.WARNING)
+            return
         suggested_path = (
             Path(self.viewmodel.get_output_dialog_start_directory()) / suggested_name
         )
@@ -1053,7 +1144,13 @@ class ABVMEMainWindow(QMainWindow):
         )
 
         if file_path:
-            self.viewmodel.export_single_asset(asset, Path(file_path))
+            chosen = Path(file_path)
+            actual = chosen.with_name(asset.export_filename(chosen.name))
+            if actual != chosen and not confirm_overwrite_existing(
+                self, self.viewmodel.existing_destination_names(actual.parent, [actual.name])
+            ):
+                return
+            self.viewmodel.export_single_asset(asset, actual)
 
     def _export_multiple_assets(self):
         """Export multiple selected assets"""
@@ -1074,7 +1171,10 @@ class ABVMEMainWindow(QMainWindow):
             )
             message = f"Successfully exported {success} asset(s)."
             if success != total:
-                message += f"Failed to export {total - success} asset(s)."
+                message += f" Failed to export {total - success} asset(s)."
+            skipped = len(self.viewmodel.selected_assets) - total
+            if skipped:
+                message += f" Skipped {skipped} unsupported asset(s)."
             QMessageBox.information(
                 self, "Export Completed", message, QMessageBox.StandardButton.Ok
             )
@@ -1180,8 +1280,29 @@ class ABVMEMainWindow(QMainWindow):
             return
 
         if decision.action == DropAction.OPEN:
-            self.viewmodel.load_files_from_paths(list(decision.file_paths))
-            event.acceptProposedAction()
+            if self.viewmodel.workspace_busy():
+                event.ignore()
+                return
+            append = False
+            core = self.viewmodel.core
+            if core and core.source_paths:
+                box = QMessageBox(self)
+                box.setWindowTitle("Open Dropped Bundles")
+                box.setText("Add the dropped bundles to the current list or open them as a new set?")
+                add_button = box.addButton("Add to Open Files", QMessageBox.ButtonRole.AcceptRole)
+                new_button = box.addButton("Open New Set", QMessageBox.ButtonRole.ActionRole)
+                box.addButton(QMessageBox.StandardButton.Cancel)
+                box.setDefaultButton(add_button)
+                box.exec()
+                clicked = box.clickedButton()
+                if clicked not in (add_button, new_button):
+                    event.ignore()
+                    return
+                append = clicked is add_button
+            if self._open_bundle_paths(list(decision.file_paths), append=append):
+                event.acceptProposedAction()
+            else:
+                event.ignore()
             return
 
         if decision.action == DropAction.BATCH_REPLACE:

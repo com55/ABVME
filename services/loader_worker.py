@@ -1,30 +1,33 @@
-"""
-Loader Worker - Background thread for loading bundle files
-"""
+"""Background loading for Unity bundle files."""
+
+import logging
 
 from PySide6.QtCore import QThread, Signal
 
 from models import ABVMECore
 
 
-class LoaderWorker(QThread):
-    """
-    Background worker for loading Unity bundle files
-    Emits finished signal with list of loaded assets
-    """
-    progress = Signal(int, int, str)  # Signal: (current, total, filename) files loaded
-    finished = Signal(list)  # Signal to emit when loading is complete
-    
-    def __init__(self, core: ABVMECore, files: list[str]):
-        super().__init__()
-        self.core = core or ABVMECore()
-        self.files = files
-    
-    def run(self):
-        """Execute loading in background thread"""
-        def on_progress(current: int, total: int, filename: str):
-            self.progress.emit(current, total, filename)
-        
-        assets = self.core.load_files(self.files, progress_callback=on_progress)
-        self.finished.emit(assets)
+log = logging.getLogger("ABVME")
 
+
+class LoaderWorker(QThread):
+    progress = Signal(int, int, str)
+
+    def __init__(self, core: ABVMECore, files: list[str], *, append: bool = False):
+        super().__init__()
+        self.core = core
+        self.files = files
+        self.append = append
+        self.added_count = 0
+        self.error_message: str | None = None
+
+    def run(self):
+        initial_count = len(self.core.source_paths)
+        try:
+            self.core.load_files(
+                self.files, progress_callback=self.progress.emit, append=self.append,
+            )
+        except Exception as exc:
+            log.exception("Could not load bundle files")
+            self.error_message = str(exc)
+        self.added_count = len(self.core.source_paths) - initial_count

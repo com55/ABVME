@@ -3,6 +3,7 @@ Save Worker - Background thread for saving bundle files
 """
 
 import logging
+from os.path import normcase
 from pathlib import Path
 from typing import Optional
 
@@ -118,10 +119,17 @@ class SaveWorker(QThread):
             log.error(error_msg)
             raise
 
+    @staticmethod
+    def _check_unique_output_names(paths: list[str]) -> None:
+        names = [normcase(Path(path).name) for path in paths]
+        if len(names) != len(set(names)):
+            raise ValueError("Some bundles have the same filename. Save them individually with different names.")
+
     def _save_multiple_files(self):
         """Save multiple selected files"""
         assert self.specific_files is not None, "specific_files must be set"
         try:
+            self._check_unique_output_names(self.specific_files)
             total = len(self.specific_files)
 
             if total == 0:
@@ -168,6 +176,7 @@ class SaveWorker(QThread):
                 if hasattr(file, "is_changed") and getattr(file, "is_changed", False)
             ]
 
+            self._check_unique_output_names([path for path, _ in changed_files])
             total = len(changed_files)
 
             if total == 0:

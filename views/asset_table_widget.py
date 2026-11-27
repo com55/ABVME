@@ -4,7 +4,7 @@ Asset Table Widget - View component for displaying asset list
 
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -135,6 +135,18 @@ class AssetTableWidget(QWidget):
                 assets.append(asset)
         return assets
         
+    def select_assets(self, assets: list[AssetInfo]) -> None:
+        wanted = set(assets)
+        selection = QItemSelection()
+        model = self.table.model()
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, _COL_NAME)
+            if not self.table.isRowHidden(row) and item.data(Qt.ItemDataRole.UserRole) in wanted:
+                index = model.index(row, _COL_NAME)
+                selection.select(index, index)
+        flags = QItemSelectionModel.SelectionFlag
+        self.table.selectionModel().select(selection, flags.ClearAndSelect | flags.Rows)
+
     def clear_selection(self):
         """Clear table selection"""
         self.table.clearSelection()
@@ -308,6 +320,12 @@ class AssetTableWidget(QWidget):
             item = self.table.item(row, 0)
             if item and item.data(Qt.ItemDataRole.UserRole) is asset:
                 self._apply_changed_style(row, asset)
+                size_item = self.table.item(row, _COL_SIZE)
+                if isinstance(size_item, _ByteSizeItem):
+                    size = getattr(asset, "total_size", size_item.byte_size)
+                    size_item.byte_size = size
+                    size_item.setToolTip(str(size))
+                    size_item.setText(format_byte_size(size))
                 break
                 
     def apply_filter(self, clear: bool = False):

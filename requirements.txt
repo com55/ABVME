@@ -1,2 +1,4 @@
 pyside6==6.7.2
-unitypy==1.23.0
+unitypy==1.25.4
+numpy>=1.26
+miniaudio>=1.63

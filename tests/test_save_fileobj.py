@@ -152,6 +152,19 @@ class SaveFileobjCrcTests(unittest.TestCase):
         self.assertTrue(any("blocks info is at end of file" in w for w in warnings))
         self.assertEqual(self.out.read_bytes(), b"SAVED")
 
+    def test_only_successfully_written_bundle_is_marked_saved(self) -> None:
+        first = MagicMock(source_path="bundle")
+        second = MagicMock(source_path="other-bundle")
+        self.core._all_assets = [first, second]
+        with self.assertRaises(OSError):
+            _save(self.core, _file_obj(), self.out.parent, crc_mode=CrcMode.OFF)
+        first.mark_saved.assert_not_called()
+        second.mark_saved.assert_not_called()
+
+        _save(self.core, _file_obj(), self.out, crc_mode=CrcMode.OFF)
+        first.mark_saved.assert_called_once()
+        second.mark_saved.assert_not_called()
+
     def test_lz4_name_is_resolved_before_save(self) -> None:
         file_obj = _file_obj()
         _save(

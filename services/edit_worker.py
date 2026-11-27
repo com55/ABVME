@@ -2,6 +2,8 @@
 Edit Worker - Background thread for editing assets
 """
 
+from pathlib import Path
+
 from PySide6.QtCore import QThread, Signal
 
 from models import AssetInfo, EditResult, ResultStatus
@@ -31,7 +33,7 @@ class EditWorker(QThread):
         """Execute editing in background thread"""
         try:
             result = self.asset.edit_data(
-                self.source, texture_options=self.texture_options
+                Path(self.source), texture_options=self.texture_options
             )
         except Exception as exc:
             result = EditResult(
