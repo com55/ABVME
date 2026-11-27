@@ -4,6 +4,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,6 +29,33 @@ def _loaded_unitypy_modules() -> str:
         "loaded = [n for n in sys.modules "
         'if n == "UnityPy" or n.startswith("UnityPy.")]'
     )
+
+
+class X11ScreenFallbackTests(unittest.TestCase):
+    def test_fallback_only_applies_when_x11_reports_no_active_monitors(self):
+        from main import configure_x11_screen_fallback
+
+        for count in (0, 1):
+            with (
+                self.subTest(count=count),
+                patch("main.sys.platform", "linux"),
+                patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True),
+                patch("main.subprocess.run") as run,
+            ):
+                run.return_value.stdout = f"Monitors: {count}\n"
+                configure_x11_screen_fallback()
+                self.assertEqual(os.environ.get("QT_XCB_NO_XRANDR"), "1" if count == 0 else None)
+
+    def test_wayland_skips_xrandr_probe(self):
+        from main import configure_x11_screen_fallback
+
+        with (
+            patch("main.sys.platform", "linux"),
+            patch.dict(os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, clear=True),
+            patch("main.subprocess.run") as run,
+        ):
+            configure_x11_screen_fallback()
+            run.assert_not_called()
 
 
 class MainStartupImportTests(unittest.TestCase):
