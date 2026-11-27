@@ -99,7 +99,9 @@ class WorkspaceChangesTests(unittest.TestCase):
             self.assertIn("…", action.text())
             self.assertTrue(action.text().endswith(" (+2)"))
             self.assertLessEqual(menu.fontMetrics().horizontalAdvance(action.text()), 340)
-            self.assertFalse(menu.toolTipsVisible())
+            self.assertTrue(menu.toolTipsVisible())
+            self.assertIn("<br>", action.toolTip())
+            self.assertIn("3.bundle", action.toolTip())
             for item in menu.actions():
                 if not item.isSeparator():
                     self.assertFalse(item.icon().isNull())

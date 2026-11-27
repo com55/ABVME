@@ -5,7 +5,9 @@ Composes all UI components and wires them with ViewModel
 
 import logging
 import threading
+from html import escape
 from pathlib import Path
+from textwrap import wrap
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtCore import QMimeData
@@ -233,6 +235,7 @@ class ABVMEMainWindow(QMainWindow):
         self._file_menu.addAction(self.open_folder_action)
 
         self.recent_menu = self._file_menu.addMenu("Open Recent")
+        self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.menuAction().setIcon(_menu_icon())
         self.recent_menu.aboutToShow.connect(self._populate_recent_menu)
 
@@ -715,6 +718,13 @@ class ABVMEMainWindow(QMainWindow):
                 ]
             label = (separator.join(names) + suffix).replace("&", "&&")
             action = self.recent_menu.addAction(_menu_icon(), label)
+            tooltip_paths = [
+                "<br>".join(escape(line) for line in wrap(path, width=60, break_on_hyphens=False))
+                for path in paths[:6]
+            ]
+            if len(paths) > 6:
+                tooltip_paths.append(f"… and {len(paths) - 6} more file(s)")
+            action.setToolTip("<qt>" + "<br><br>".join(tooltip_paths) + "</qt>")
             action.triggered.connect(lambda checked=False, paths=paths: self._open_recent(paths))
         self.recent_menu.addSeparator()
         self.recent_menu.addAction(_menu_icon(), "Clear Recent", self.viewmodel.clear_recent_files)
