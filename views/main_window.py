@@ -122,6 +122,7 @@ class ABVMEMainWindow(QMainWindow):
         self._displayed_core = None
         self._unitypy_warmup_thread: threading.Thread | None = None
         self._drop_overlay_warmed = False
+        self._bundle_drop_dialog: QDialog | None = None
 
         # Initialize UI
         self._setup_status_bar()
@@ -1281,7 +1282,7 @@ class ABVMEMainWindow(QMainWindow):
             core = self.viewmodel.core
             if core and core.source_paths:
                 event.acceptProposedAction()
-                self._offer_bundle_drop(paths)
+                QTimer.singleShot(0, lambda: self._offer_bundle_drop(paths))
             elif self._open_bundle_paths(paths):
                 event.acceptProposedAction()
             else:
@@ -1311,22 +1312,38 @@ class ABVMEMainWindow(QMainWindow):
         event.ignore()
 
     def _offer_bundle_drop(self, paths: list[str]) -> None:
-        box = QMessageBox(self)
-        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        box.setWindowTitle("Open Dropped Bundles")
-        box.setText("Add the dropped bundles to the current list or open them as a new set?")
-        add_button = box.addButton("Add to Open Files", QMessageBox.ButtonRole.AcceptRole)
-        new_button = box.addButton("Open New Set", QMessageBox.ButtonRole.ActionRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(add_button)
+        if self._bundle_drop_dialog is not None:
+            return
+        dialog = QDialog(self)
+        self._bundle_drop_dialog = dialog
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setWindowTitle("Open Dropped Bundles")
 
-        def open_chosen_bundles() -> None:
-            clicked = box.clickedButton()
-            if clicked in (add_button, new_button):
-                self._open_bundle_paths(paths, append=clicked is add_button)
+        layout = QVBoxLayout(dialog)
+        prompt = QLabel("How should ABVME open the dropped bundles?")
+        prompt.setMinimumHeight(prompt.sizeHint().height())
+        layout.addWidget(prompt)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        add_button = buttons.addButton("Add to Open Files", QDialogButtonBox.ButtonRole.AcceptRole)
+        new_button = buttons.addButton("Open New Set", QDialogButtonBox.ButtonRole.ActionRole)
+        add_button.setDefault(True)
+        layout.addWidget(buttons)
+        margins = layout.contentsMargins()
+        button_width = max(prompt.sizeHint().width(), buttons.sizeHint().width())
+        dialog.setMinimumWidth(button_width + margins.left() + margins.right())
 
-        box.finished.connect(open_chosen_bundles)
-        box.open()
+        def open_chosen_bundles(append: bool) -> None:
+            dialog.accept()
+            self._open_bundle_paths(paths, append=append)
+
+        buttons.rejected.connect(dialog.reject)
+        add_button.clicked.connect(lambda: open_chosen_bundles(True))
+        new_button.clicked.connect(lambda: open_chosen_bundles(False))
+        dialog.finished.connect(lambda: setattr(self, "_bundle_drop_dialog", None))
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)

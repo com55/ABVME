@@ -215,6 +215,7 @@ class AboutDialog(QDialog):
         grid = QGridLayout()
         grid.setContentsMargins(8, 6, 8, 6)
         grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
         grid.setColumnMinimumWidth(0, 110)
         grid.setColumnStretch(1, 1)
         return grid
@@ -243,6 +244,7 @@ class AboutDialog(QDialog):
         label = QLabel(text)
         label.setFrameShape(QFrame.Shape.NoFrame)
         label.setStyleSheet(f"background-color: {_PANEL_BG}; border: none;")
+        label.setMinimumHeight(label.sizeHint().height())
         return label
 
     def _panel_link(self, text: str, activate: Callable[[], object]) -> QPushButton:

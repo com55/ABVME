@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
 from models.asset_model import AssetInfo
 from models.core_model import ABVMECore
@@ -57,14 +57,16 @@ class WorkspaceChangesTests(unittest.TestCase):
             for label, append in (("Add to Open Files", True), ("Open New Set", False)):
                 self.window._offer_bundle_drop(["bundle.ab"])
                 box = self.app.activeModalWidget()
-                self.assertIsInstance(box, QMessageBox)
-                next(button for button in box.buttons() if button.text() == label).click()
+                self.assertIs(box, self.window._bundle_drop_dialog)
+                buttons = box.findChild(QDialogButtonBox)
+                next(button for button in buttons.buttons() if button.text() == label).click()
                 open_bundles.assert_called_once_with(["bundle.ab"], append=append)
                 open_bundles.reset_mock()
 
             self.window._offer_bundle_drop(["bundle.ab"])
             box = self.app.activeModalWidget()
-            box.button(QMessageBox.StandardButton.Cancel).click()
+            buttons = box.findChild(QDialogButtonBox)
+            buttons.button(QDialogButtonBox.StandardButton.Cancel).click()
             open_bundles.assert_not_called()
 
     def test_recent_sets_are_persisted_bounded_and_deduplicated(self):
