@@ -4,32 +4,56 @@ import math
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QCheckBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QVBoxLayout, QWidget
 
 
 class MeshViewer(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        layout = QVBoxLayout(self)
+        self.layout_box = QVBoxLayout(self)
+        self.mesh = None
         self.wireframe = QCheckBox("Wireframe")
+        self.layout_box.addWidget(self.wireframe)
+        if QApplication.platformName() in ("offscreen", "minimal"):
+            self.canvas = _MeshCanvas()
+        else:
+            from views.components.mesh_gl import MeshGLCanvas
+
+            self.canvas = MeshGLCanvas()
+            self.canvas.failed.connect(self._use_software, Qt.ConnectionType.QueuedConnection)
+        self.wireframe.toggled.connect(self.canvas.set_wireframe)
+        self.layout_box.addWidget(self.canvas, 1)
+
+    def _use_software(self):
+        old = self.canvas
+        self.wireframe.toggled.disconnect(old.set_wireframe)
+        self.layout_box.removeWidget(old)
+        old.hide()
+        old.deleteLater()
         self.canvas = _MeshCanvas()
         self.wireframe.toggled.connect(self.canvas.set_wireframe)
-        layout.addWidget(self.wireframe)
-        layout.addWidget(self.canvas, 1)
+        self.canvas.set_wireframe(self.wireframe.isChecked())
+        self.layout_box.addWidget(self.canvas, 1)
+        if self.mesh is not None:
+            self.canvas.set_mesh(self.mesh, self.vertices)
 
     def set_mesh(self, mesh):
         import numpy as np
 
         vertices = mesh.vertices
         lower, upper = vertices.min(axis=0), vertices.max(axis=0)
-        self.canvas.vertices = (vertices - (lower + upper) / 2) / max(
+        self.vertices = (vertices - (lower + upper) / 2) / max(
             float(np.linalg.norm(upper - lower)), 1e-8
         )
-        self.canvas.mesh = mesh
-        self.canvas.reset_view()
+        self.mesh = mesh
+        self.canvas.set_mesh(mesh, self.vertices)
 
 
-class _MeshCanvas(QWidget):
+class MeshNavigation:
+    def set_mesh(self, mesh, vertices):
+        self.mesh, self.vertices = mesh, vertices
+        self.reset_view()
+
     def __init__(self):
         super().__init__()
         self.mesh = None
@@ -70,14 +94,19 @@ class _MeshCanvas(QWidget):
         self.update()
         event.accept()
 
+    def rotation_rows(self):
+        cy, sy = math.cos(self.yaw), math.sin(self.yaw)
+        cp, sp = math.cos(self.pitch), math.sin(self.pitch)
+        return ((cy, 0, sy), (sp * sy, cp, -sp * cy), (-cp * sy, sp, cp * cy))
+
+
+class _MeshCanvas(MeshNavigation, QWidget):
     def paintEvent(self, event):
         if self.mesh is None:
             return
         import numpy as np
 
-        cy, sy = math.cos(self.yaw), math.sin(self.yaw)
-        cp, sp = math.cos(self.pitch), math.sin(self.pitch)
-        rotation = np.array([[cy, 0, sy], [sp * sy, cp, -sp * cy], [-cp * sy, sp, cp * cy]])
+        rotation = np.asarray(self.rotation_rows(), dtype=np.float32)
         rotated = self.vertices @ rotation.T
         faces = rotated[self.mesh.triangles]
         normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
