@@ -3,7 +3,7 @@
 import logging
 
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor, QMatrix4x4, QSurfaceFormat, QVector2D
+from PySide6.QtGui import QColor, QSurfaceFormat, QVector2D
 from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLVertexArrayObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
@@ -153,8 +153,7 @@ class MeshGLCanvas(MeshNavigation, QOpenGLWidget):
         self._vao.bind()
         if self._upload_needed:
             self._upload_mesh()
-        rows = self.rotation_rows()
-        rotation = QMatrix4x4(*(value for row in rows for value in (*row, 0)), 0, 0, 0, 1)
+        rotation = self.rotation_matrix()
         width, height = max(1, self.width()), max(1, self.height())
         scale = min(width, height) * 1.8 * self.zoom
         self._program.setUniformValue(self._uniforms["rotation"], rotation)

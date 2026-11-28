@@ -3,7 +3,7 @@
 import math
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QMatrix4x4, QPainter, QPen, QPolygonF, QQuaternion
 from PySide6.QtWidgets import QApplication, QCheckBox, QVBoxLayout, QWidget
 
 
@@ -66,7 +66,10 @@ class MeshNavigation:
         self.update()
 
     def reset_view(self):
-        self.yaw, self.pitch = 0.45, -0.25
+        self.orientation = (
+            QQuaternion.fromAxisAndAngle(1, 0, 0, math.degrees(-0.25))
+            * QQuaternion.fromAxisAndAngle(0, 1, 0, math.degrees(0.45))
+        )
         self.zoom = 1.0
         self.pan = QPointF()
         self.last_pos = QPointF()
@@ -80,8 +83,12 @@ class MeshNavigation:
         delta = event.position() - self.last_pos
         self.last_pos = event.position()
         if event.buttons() & Qt.MouseButton.LeftButton:
-            self.yaw += delta.x() * 0.012
-            self.pitch += delta.y() * 0.012
+            distance = math.hypot(delta.x(), delta.y())
+            if distance:
+                turn = QQuaternion.fromAxisAndAngle(
+                    delta.y(), delta.x(), 0, math.degrees(distance * 0.012)
+                )
+                self.orientation = (turn * self.orientation).normalized()
         elif event.buttons() & Qt.MouseButton.RightButton:
             self.pan += delta
         self.update()
@@ -94,10 +101,10 @@ class MeshNavigation:
         self.update()
         event.accept()
 
-    def rotation_rows(self):
-        cy, sy = math.cos(self.yaw), math.sin(self.yaw)
-        cp, sp = math.cos(self.pitch), math.sin(self.pitch)
-        return ((cy, 0, sy), (sp * sy, cp, -sp * cy), (-cp * sy, sp, cp * cy))
+    def rotation_matrix(self):
+        matrix = QMatrix4x4()
+        matrix.rotate(self.orientation)
+        return matrix
 
 
 class _MeshCanvas(MeshNavigation, QWidget):
@@ -106,7 +113,9 @@ class _MeshCanvas(MeshNavigation, QWidget):
             return
         import numpy as np
 
-        rotation = np.asarray(self.rotation_rows(), dtype=np.float32)
+        matrix = self.rotation_matrix()
+        rows = [matrix.row(index) for index in range(3)]
+        rotation = np.asarray([(row.x(), row.y(), row.z()) for row in rows], dtype=np.float32)
         rotated = self.vertices @ rotation.T
         faces = rotated[self.mesh.triangles]
         normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
