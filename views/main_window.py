@@ -232,6 +232,9 @@ class ABVMEMainWindow(QMainWindow):
         self.open_action.triggered.connect(self._on_load_button_clicked)
         self._file_menu.addAction(self.open_action)
 
+        self.add_files_action = self._file_menu.addAction(_menu_icon("assets/folder-open-regular.svg"), "Add Files...")
+        self.add_files_action.triggered.connect(self._on_add_files_clicked)
+
         self.open_folder_action = QAction("Open Folder...", self)
         self.open_folder_action.setShortcut("Ctrl+Shift+O")
         self.open_folder_action.setIcon(_menu_icon("assets/folder-open-regular.svg"))
@@ -264,6 +267,12 @@ class ABVMEMainWindow(QMainWindow):
         self.replace_action.setEnabled(False)
         self.replace_action.triggered.connect(self._on_edit_button_clicked)
         self._asset_menu.addAction(self.replace_action)
+
+        self.batch_replace_action = self._asset_menu.addAction(
+            _menu_icon("assets/wand-magic-sparkles-solid.svg"), "Batch Replace..."
+        )
+        self.batch_replace_action.setEnabled(False)
+        self.batch_replace_action.triggered.connect(self._on_batch_replace_clicked)
 
         self.revert_action = self._asset_menu.addAction("Revert Changes...")
         self.revert_action.setIcon(_menu_icon())
@@ -815,6 +824,7 @@ class ABVMEMainWindow(QMainWindow):
         self.save_action.setEnabled(has_assets and not self._active_background_tasks)
         self.export_model_action.setEnabled(bool(self.viewmodel.core) and not self._active_background_tasks)
         self.import_model_action.setEnabled(self.export_model_action.isEnabled())
+        self._sync_batch_replace_action()
 
     def _on_edit_started(self, message: str):
         """Handle edit started"""
@@ -889,15 +899,20 @@ class ABVMEMainWindow(QMainWindow):
     # ===== UI Event Handlers =====
 
     def _on_load_button_clicked(self):
-        """Handle load button click"""
+        self._choose_bundle_files(append=False)
+
+    def _on_add_files_clicked(self) -> None:
+        self._choose_bundle_files(append=True)
+
+    def _choose_bundle_files(self, *, append: bool) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            "Select Asset Bundles",
+            "Add Asset Bundles" if append else "Select Asset Bundles",
             self.viewmodel.get_open_dialog_start_directory(),
             "Asset Bundles (*.bundle *.unity3d *.ab);;All Files (*.*)",
         )
         if files:
-            self._open_bundle_paths(files)
+            self._open_bundle_paths(files, append=append)
 
     def _on_open_folder_clicked(self) -> None:
         directory = QFileDialog.getExistingDirectory(
@@ -1149,6 +1164,13 @@ class ABVMEMainWindow(QMainWindow):
         elif not self._confirm_replace(asset, file_path):
             return False
         return self.viewmodel.edit_asset(asset, file_path)
+
+    def _on_batch_replace_clicked(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Select Replacement Files", self.viewmodel.get_replace_dialog_start_directory(), "All Files (*)",
+        )
+        if files:
+            self._start_batch_replace(files)
 
     def _start_batch_replace(self, files: list[str]) -> bool:
         assets = [
@@ -1640,13 +1662,21 @@ class ABVMEMainWindow(QMainWindow):
         enabled = self._active_background_tasks == 0
         self.centralWidget().setEnabled(enabled)
         self.open_action.setEnabled(enabled)
+        self.add_files_action.setEnabled(enabled)
         self.open_folder_action.setEnabled(enabled)
         self.export_model_action.setEnabled(enabled and self.viewmodel.core is not None)
         self.import_model_action.setEnabled(self.export_model_action.isEnabled())
         self.recent_menu.setEnabled(enabled)
         self.show_all_action.setEnabled(enabled)
         self.save_action.setEnabled(enabled and self.save_button.isEnabled())
+        self._sync_batch_replace_action()
         self._on_selection_changed(len(self.viewmodel.selected_assets))
+
+    def _sync_batch_replace_action(self) -> None:
+        self.batch_replace_action.setEnabled(
+            not self._active_background_tasks
+            and any(self.viewmodel.is_editing_supported(asset) for asset in self.viewmodel.assets)
+        )
 
     def _begin_background_task(self, message: str, show_progress: bool = False):
         """Begin background task (show progress indicator)
