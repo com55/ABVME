@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 from PIL.Image import Image
 
 from views.components.photoviewer import PhotoViewer
+from views.components.mesh_viewer import MeshViewer
 from models import AssetInfo
 from models.audio_preview import AudioPreview
 from models.mesh_preview import MeshPreview
@@ -26,7 +27,6 @@ class PreviewPanelWidget(QWidget):
         super().__init__(parent)
         self._dump_asset: AssetInfo | None = None
         self._audio_player = None
-        self._mesh_viewer = None
         self._setup_ui()
         
     def _setup_ui(self):
@@ -66,6 +66,11 @@ class PreviewPanelWidget(QWidget):
         self.text_index = self.stack.addWidget(self.text_editor)
         self.placeholder_index = self.stack.addWidget(self.placeholder)
         
+        # Install the OpenGL widget before the top-level window is shown so Qt
+        # does not have to recreate the window surface on the first mesh preview.
+        self._mesh_viewer = MeshViewer(self.stack)
+        self.stack.addWidget(self._mesh_viewer)
+
         # Initialize with placeholder
         self.stack.setCurrentIndex(self.placeholder_index)
         
@@ -149,11 +154,6 @@ class PreviewPanelWidget(QWidget):
                 self._audio_player.set_audio(result.data)
                 self.stack.setCurrentWidget(self._audio_player)
             elif isinstance(result.data, MeshPreview):
-                if self._mesh_viewer is None:
-                    from views.components.mesh_viewer import MeshViewer
-
-                    self._mesh_viewer = MeshViewer(self.stack)
-                    self.stack.addWidget(self._mesh_viewer)
                 self._mesh_viewer.set_mesh(result.data)
                 self.stack.setCurrentWidget(self._mesh_viewer)
             elif result.asset_type == "TextAsset":
