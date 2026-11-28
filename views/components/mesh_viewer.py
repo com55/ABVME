@@ -3,8 +3,11 @@
 import math
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QMatrix4x4, QPainter, QPen, QPolygonF, QQuaternion
+from PySide6.QtGui import QColor, QMatrix4x4, QPainter, QQuaternion
 from PySide6.QtWidgets import QApplication, QCheckBox, QVBoxLayout, QWidget
+
+
+from views.components.mesh_raster import default_orientation, draw_mesh
 
 
 class MeshViewer(QWidget):
@@ -66,10 +69,7 @@ class MeshNavigation:
         self.update()
 
     def reset_view(self):
-        self.orientation = (
-            QQuaternion.fromAxisAndAngle(1, 0, 0, math.degrees(-0.25))
-            * QQuaternion.fromAxisAndAngle(0, 1, 0, math.degrees(0.45))
-        )
+        self.orientation = default_orientation()
         self.zoom = 1.0
         self.pan = QPointF()
         self.last_pos = QPointF()
@@ -111,31 +111,8 @@ class _MeshCanvas(MeshNavigation, QWidget):
     def paintEvent(self, event):
         if self.mesh is None:
             return
-        import numpy as np
-
-        matrix = self.rotation_matrix()
-        rows = [matrix.row(index) for index in range(3)]
-        rotation = np.asarray([(row.x(), row.y(), row.z()) for row in rows], dtype=np.float32)
-        rotated = self.vertices @ rotation.T
-        faces = rotated[self.mesh.triangles]
-        normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
-        lengths = np.linalg.norm(normals, axis=1)
-        lighting = np.abs(normals[:, 2]) / np.maximum(lengths, 1e-12)
         scale = min(self.width(), self.height()) * 0.9 * self.zoom
         center = QPointF(self.width() / 2, self.height() / 2) + self.pan
-        points = rotated[:, :2] * [scale, -scale] + [center.x(), center.y()]
-        wireframe = self.wireframe
-
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#1f1f1f"))
-        painter.setPen(Qt.PenStyle.NoPen)
-        for index in np.argsort(faces[:, :, 2].mean(axis=1)):
-            hue = int((198 + 53 * self.mesh.submeshes[index]) % 360)
-            value = 220 if wireframe else int(90 + lighting[index] * 145)
-            color = QColor.fromHsv(hue, 105, value)
-            if wireframe:
-                painter.setPen(QPen(color, 1))
-            else:
-                painter.setBrush(color)
-            polygon = QPolygonF([QPointF(*point) for point in points[self.mesh.triangles[index]]])
-            painter.drawPolygon(polygon)
+        draw_mesh(painter, self.mesh, self.vertices, self.rotation_matrix(), scale, center, self.wireframe)

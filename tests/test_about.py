@@ -74,7 +74,7 @@ class AboutMenuTests(unittest.TestCase):
 
     def test_about_is_top_level_action_without_submenu(self) -> None:
         titles = [action.text() for action in self.window.menuBar().actions()]
-        self.assertEqual(titles, ["&File", "&Asset", "&Options", "About"])
+        self.assertEqual(titles, ["&File", "&Asset", "&Options", "&Tools", "About"])
         about = self.window.about_action
         self.assertEqual(about.text(), "About")
         self.assertIsNone(about.menu())

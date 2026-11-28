@@ -53,6 +53,7 @@ from utilities.drop_classifier import (
     suffix_in_container,
 )
 from services import StatusBarHandler
+from services.model_export import ModelExportWorker, export_info_path
 from models import AssetInfo, EditResult
 from models.save_options import CRC_LABELS, PACKER_LABELS, RESOURCE_LABELS
 from models.texture_replace_options import TextureReplaceOptions
@@ -125,6 +126,7 @@ class ABVMEMainWindow(QMainWindow):
         self._unitypy_warmup_thread: threading.Thread | None = None
         self._drop_overlay_warmed = False
         self._bundle_drop_dialog: QDialog | None = None
+        self._model_export_worker: ModelExportWorker | None = None
 
         # Initialize UI
         self._setup_status_bar()
@@ -324,9 +326,108 @@ class ABVMEMainWindow(QMainWindow):
         options_menu.aboutToShow.connect(self._sync_options_menu)
         self._sync_options_menu()
 
+        tools_menu = menu_bar.addMenu("&Tools")
+        self.export_model_action = tools_menu.addAction(_menu_icon(), "Export Model...")
+        self.export_model_action.setEnabled(False)
+        self.export_model_action.triggered.connect(self._export_model)
+
         self.about_action = QAction("About", self)
         self.about_action.triggered.connect(self._on_about_clicked)
         menu_bar.addAction(self.about_action)
+
+    def _export_model(self) -> None:
+        from models.model_glb import game_object_components
+        from views.model_export_dialog import ModelExportDialog
+
+        core = self.viewmodel.core
+        if core is None or self._active_background_tasks:
+            return
+        assets = core.get_available_assets(show_all=True)
+        roots = {}
+        for asset in assets:
+            if asset.obj_type.name != "Animator":
+                continue
+            try:
+                go = asset._obj.read().m_GameObject.read()
+                root = next(
+                    component for component in game_object_components(go)
+                    if component.type.name in ("Transform", "RectTransform")
+                )
+            except (AttributeError, FileNotFoundError, KeyError, StopIteration, ValueError):
+                continue
+            roots[root.assets_file, root.path_id] = (go.m_Name, root, asset.source_path)
+        if not roots:
+            for asset in assets:
+                if asset.obj_type.name not in ("Transform", "RectTransform"):
+                    continue
+                try:
+                    transform = asset._obj.read()
+                    if not transform.m_Father:
+                        name = transform.m_GameObject.read().m_Name
+                        roots[asset._obj.assets_file, asset.path_id] = (name, asset._obj, asset.source_path)
+                except (AttributeError, FileNotFoundError, KeyError, ValueError):
+                    continue
+        if not roots:
+            QMessageBox.information(self, "Export Model", "Open the prefab bundle and its dependencies first.")
+            return
+
+        dialog = ModelExportDialog(sorted(roots.values(), key=lambda model: model[0].casefold()), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        name, root, _ = dialog.selected_model()
+        name = "".join(char if char.isalnum() or char in " _-" else "_" for char in name)
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Model", str(Path(self.viewmodel.get_output_dialog_start_directory()) / f"{name}.glb"),
+            "glTF Binary (*.glb)",
+        )
+        if not path:
+            return
+        destination = Path(path)
+        unconfirmed = []
+        if destination.suffix.lower() != ".glb":
+            destination = destination.with_name(destination.name + ".glb")
+            if destination.exists():
+                unconfirmed.append(destination.name)
+        info_file = export_info_path(destination)
+        if info_file.exists():
+            unconfirmed.append(info_file.name)
+        if not confirm_overwrite_existing(self, unconfirmed):
+            return
+        self.viewmodel.remember_output_directory(str(destination.parent))
+        worker = ModelExportWorker(assets, root, destination, self)
+        self._model_export_worker = worker
+        worker.finished.connect(self._on_model_export_finished)
+        self._begin_background_task("Exporting model as GLB...")
+        worker.start()
+
+    def _on_model_export_finished(self) -> None:
+        worker = self._model_export_worker
+        if worker is None:
+            return
+        self._model_export_worker = None
+        self._end_background_task()
+        if worker.error:
+            QMessageBox.warning(self, "Export Model", worker.error)
+        else:
+            message = f"Model exported to {worker.destination}"
+            if worker.warnings:
+                message += f" with {len(worker.warnings)} warning(s)."
+                log.warning("%s: %s", message, "; ".join(worker.warnings))
+                warnings = "\n".join(worker.warnings)
+                box = QMessageBox(self)
+                box.setWindowTitle("Model Export Warnings")
+                box.setIcon(QMessageBox.Icon.Warning)
+                box.setTextFormat(Qt.TextFormat.PlainText)
+                lines = "\n".join(worker.warnings[:5])
+                if len(worker.warnings) > 5:
+                    lines += f"\n… and {len(worker.warnings) - 5} more."
+                    box.setDetailedText(warnings)
+                box.setText(f"{message}\n\n{lines}")
+                box.setStandardButtons(QMessageBox.StandardButton.Ok)
+                box.exec()
+            else:
+                self._on_status_message(message, logging.INFO)
+        worker.deleteLater()
 
     def _on_about_clicked(self) -> None:
         dialog = AboutDialog(
@@ -583,6 +684,7 @@ class ABVMEMainWindow(QMainWindow):
         has_assets = len(assets) > 0
         self.save_button.setEnabled(has_assets)
         self.save_action.setEnabled(has_assets and not self._active_background_tasks)
+        self.export_model_action.setEnabled(bool(self.viewmodel.core) and not self._active_background_tasks)
 
     def _on_edit_started(self, message: str):
         """Handle edit started"""
@@ -759,7 +861,7 @@ class ABVMEMainWindow(QMainWindow):
         return self.viewmodel.load_files_from_paths(paths)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.viewmodel.workspace_busy():
+        if self.viewmodel.workspace_busy() or self._model_export_worker is not None:
             self._on_status_message("Wait for the current operation to finish.", logging.WARNING)
             event.ignore()
         elif self._confirm_discard_changes("Closing ABVME"):
@@ -1294,7 +1396,7 @@ class ABVMEMainWindow(QMainWindow):
             return
 
         if decision.action == DropAction.OPEN:
-            if self.viewmodel.workspace_busy():
+            if self._active_background_tasks or self.viewmodel.workspace_busy():
                 event.ignore()
                 return
             paths = list(decision.file_paths)
@@ -1409,6 +1511,7 @@ class ABVMEMainWindow(QMainWindow):
         self.centralWidget().setEnabled(enabled)
         self.open_action.setEnabled(enabled)
         self.open_folder_action.setEnabled(enabled)
+        self.export_model_action.setEnabled(enabled and self.viewmodel.core is not None)
         self.recent_menu.setEnabled(enabled)
         self.show_all_action.setEnabled(enabled)
         self.save_action.setEnabled(enabled and self.save_button.isEnabled())

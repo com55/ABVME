@@ -42,7 +42,7 @@ Easy to use like [AssetStudio](https://github.com/Perfare/AssetStudio), but focu
 - **Bundle Saving** - Save modified AssetBundles back to disk (all / selected / per-bundle)
 - **Save / Options** - Compression (including LZ4HC), resource patch method (Inline / Orphan cleanup / Rebuild .resS), and CRC correction (Off / On / Auto for Windows); Save dialog can collapse options and list only changed files
 - **Table** - Size column; empty name/container/source shown as dim `(none)`; replaced rows highlighted green; filter by Type and Source File
-- **Menus** - File / Asset / Options / About; **Display all assets**; in-app **Check for Updates** from About
+- **Menus** - File / Asset / Options / Tools / About; **Display all assets**; in-app **Check for Updates** from About
 - **Open Folder** - Load top-level UnityFS bundles from a folder, including `.bundle`, `.unity3d`, and `.ab` (`Ctrl+Shift+O`); confirms before loading 100+ files
 - **Open Recent** - Reopen one of the last ten sets of files from the File menu
 - **Drag & Drop**
@@ -58,6 +58,14 @@ Easy to use like [AssetStudio](https://github.com/Perfare/AssetStudio), but focu
   - **SpriteAtlas** — view the packed texture
   - **AudioClip** — play and export WAV or the original Ogg/M4A
   - **Mesh** — rotate, pan, zoom, show wireframe, and export OBJ
+
+## Export a model to Blender
+
+1. Open the prefab bundle together with its mesh, material, texture, and animation bundles.
+2. Choose **Tools → Export Model...**, select the model hierarchy, and choose a destination GLB file.
+3. Import the resulting .glb with Blender’s glTF importer. Textures are embedded in the file. The accompanying `.export-info.json` lists the source bundles and any export warnings.
+
+ABVME exports the hierarchy, mesh channels, submeshes, armature, weights, blend shapes, materials, textures, and supported transform animation tracks directly from loaded bundles. The GLB includes Unity material parameters and texture slots as metadata. Unity shader behavior, scripts, Animator state machines, and unsupported animation tracks require Unity-specific handling.
 
 ## TODO
 - [x] Mesh preview and OBJ export
