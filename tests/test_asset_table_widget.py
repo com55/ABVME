@@ -59,6 +59,33 @@ class AssetTableWidgetTests(unittest.TestCase):
                 QHeaderView.ResizeMode.Interactive,
             )
 
+    def test_refresh_tracks_asset_when_name_marker_moves_sorted_row(self) -> None:
+        mesh = FakeAsset(name="body", type_name="Mesh", path_id="1", byte_size=100)
+        texture = FakeAsset(name="body", type_name="Texture2D", path_id="2", byte_size=200)
+        self.widget.load_assets([mesh, texture])
+        table = self.widget.table
+        table.sortItems(0, Qt.SortOrder.AscendingOrder)
+        self.assertIs(table.item(0, 0).data(Qt.ItemDataRole.UserRole), mesh)
+
+        mesh.is_changed = True
+        mesh.total_size = 300
+        self.widget.refresh_asset_display(mesh)
+
+        self.assertIs(table.item(0, 0).data(Qt.ItemDataRole.UserRole), texture)
+        self.assertEqual(table.item(0, 4).byte_size, 200)
+        self.assertEqual(table.item(1, 4).byte_size, 300)
+        self.assertTrue(table.item(1, 0).text().endswith(" *"))
+        for col in range(table.columnCount()):
+            self.assertIsNone(table.item(0, col).data(Qt.ItemDataRole.ForegroundRole))
+            self.assertEqual(table.item(1, col).foreground().color(), QColor("#7DCEA0"))
+
+        mesh.is_changed = False
+        self.widget.refresh_asset_display(mesh)
+        for row in range(table.rowCount()):
+            self.assertFalse(table.item(row, 0).text().endswith(" *"))
+            for col in range(table.columnCount()):
+                self.assertIsNone(table.item(row, col).data(Qt.ItemDataRole.ForegroundRole))
+
     def test_load_assets_uses_interactive_and_resizes_columns(self) -> None:
         assets = [
             FakeAsset(name="short"),

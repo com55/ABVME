@@ -301,6 +301,8 @@ class AssetTableWidget(QWidget):
         else:
             suffix = " *" if is_changed else "   "
             name_item.setText(f"{asset.name}{suffix}")
+        # Updating the name can move the item when the table is sorted.
+        row = name_item.row()
         green = QBrush(_CHANGED_FOREGROUND) if is_changed else None
         dim = QBrush(_PLACEHOLDER_FOREGROUND)
         for col in range(self.table.columnCount()):
@@ -320,7 +322,7 @@ class AssetTableWidget(QWidget):
             item = self.table.item(row, 0)
             if item and item.data(Qt.ItemDataRole.UserRole) is asset:
                 self._apply_changed_style(row, asset)
-                size_item = self.table.item(row, _COL_SIZE)
+                size_item = self.table.item(item.row(), _COL_SIZE)
                 if isinstance(size_item, _ByteSizeItem):
                     size = getattr(asset, "total_size", size_item.byte_size)
                     size_item.byte_size = size
