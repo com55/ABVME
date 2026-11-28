@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QLabel,
+    QPlainTextEdit,
 )
 
 from viewmodels import MainViewModel
@@ -53,12 +54,12 @@ from utilities.drop_classifier import (
     suffix_in_container,
 )
 from services import StatusBarHandler
-from services.model_export import ModelExportWorker, export_info_path
+from services.model_export import ModelExportWorker, ModelImportWorker, export_info_path
 from models import AssetInfo, EditResult
 from models.save_options import CRC_LABELS, PACKER_LABELS, RESOURCE_LABELS
 from models.texture_replace_options import TextureReplaceOptions
 from views.overwrite_confirm import confirm_overwrite_existing
-from utilities.replace_matcher import ReplaceTarget, match_files
+from utilities.replace_matcher import FileMatch, MatchStatus, ReplaceTarget, match_files
 from views.about_dialog import AboutDialog
 from views.batch_replace_dialog import BatchReplaceDialog
 from views.texture_replace_dialog import TextureReplaceDialog, pixmap_from_path
@@ -127,6 +128,7 @@ class ABVMEMainWindow(QMainWindow):
         self._drop_overlay_warmed = False
         self._bundle_drop_dialog: QDialog | None = None
         self._model_export_worker: ModelExportWorker | None = None
+        self._model_import_worker: ModelImportWorker | None = None
 
         # Initialize UI
         self._setup_status_bar()
@@ -330,6 +332,9 @@ class ABVMEMainWindow(QMainWindow):
         self.export_model_action = tools_menu.addAction(_menu_icon(), "Export Model...")
         self.export_model_action.setEnabled(False)
         self.export_model_action.triggered.connect(self._export_model)
+        self.import_model_action = tools_menu.addAction(_menu_icon(), "Replace Model...")
+        self.import_model_action.setEnabled(False)
+        self.import_model_action.triggered.connect(self._import_model)
 
         self.about_action = QAction("About", self)
         self.about_action.triggered.connect(self._on_about_clicked)
@@ -399,6 +404,130 @@ class ABVMEMainWindow(QMainWindow):
         worker.finished.connect(self._on_model_export_finished)
         self._begin_background_task("Exporting model as GLB...")
         worker.start()
+
+    def _import_model(self) -> None:
+        from models.model_mesh_replace import model_mesh_choices
+
+        core = self.viewmodel.core
+        if core is None or self._active_background_tasks:
+            return
+        assets = core.get_available_assets(show_all=True)
+        meshes = sorted((asset for asset in assets if asset.obj_type.name == "Mesh"), key=lambda asset: asset.name.casefold())
+        if not meshes:
+            QMessageBox.information(self, "Replace Model", "Open the original model bundles and their dependencies first.")
+            return
+        glb, _ = QFileDialog.getOpenFileName(
+            self, "Choose Edited Model", self.viewmodel.get_replace_dialog_start_directory(),
+            "glTF Binary (*.glb)",
+        )
+        if not glb:
+            return
+        path = Path(glb)
+        try:
+            choices = model_mesh_choices(path)
+        except (OSError, KeyError, IndexError, TypeError, ValueError) as exc:
+            QMessageBox.warning(self, "Replace Model", str(exc))
+            return
+        if not choices:
+            QMessageBox.information(self, "Replace Model", "This GLB has no mesh objects.")
+            return
+        targets = [
+            ReplaceTarget(index, asset.name, "Mesh", asset.container, asset.path_id)
+            for index, asset in enumerate(meshes)
+        ]
+        base_matches = self._match_model_meshes(choices, targets)
+        matches = []
+        rows = {str(node): (node, f"{name} [{node}]") for node, name, _ in choices}
+        outline_rows = {}
+        outline_targets = {}
+        explicit_targets = {match.target_index for match in base_matches}
+        for base_index, base in enumerate(meshes):
+            outlines = [
+                index for index, asset in enumerate(meshes)
+                if asset.name == f"OL_{base.name}" and asset._obj.assets_file is base._obj.assets_file
+            ]
+            if len(outlines) == 1 and outlines[0] not in explicit_targets:
+                outline_targets[base_index] = outlines[0]
+        for match in base_matches:
+            matches.append(match)
+            if outline_targets:
+                node, name = rows[match.file_path]
+                key = f"{node}:outline"
+                rows[key] = (node, f"{name} (outline)")
+                outline_rows[len(matches) - 1] = len(matches)
+                target = outline_targets.get(match.target_index)
+                matches.append(FileMatch(key, "Mesh", target, MatchStatus.MATCHED))
+        dialog = BatchReplaceDialog(
+            matches, targets, None, self, title=f"Replace Model — {path.name}",
+            source_labels={key: name for key, (_, name) in rows.items()},
+            outline_targets=outline_targets, outline_rows=outline_rows,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected = [(rows[key][0], meshes[target.index]) for key, target in dialog.selected_jobs()]
+        self.viewmodel.remember_replace_directory_from_path(glb)
+        worker = ModelImportWorker(assets, path, selected, self)
+        self._model_import_worker = worker
+        worker.finished.connect(self._on_model_import_finished)
+        self._begin_background_task("Checking edited model...")
+        worker.start()
+
+    @staticmethod
+    def _match_model_meshes(choices, targets):
+        matches = []
+        for node, name, path_id in choices:
+            named = [target for target in targets if target.name == name]
+            exact = [target for target in named if target.path_id == str(path_id)]
+            candidates = exact or named
+            if len(candidates) == 1:
+                matches.append(FileMatch(str(node), "Mesh", candidates[0].index, MatchStatus.MATCHED))
+            else:
+                status = MatchStatus.AMBIGUOUS if candidates else MatchStatus.NO_MATCH
+                matches.append(FileMatch(str(node), "Mesh", None, status))
+        return matches
+
+    def _on_model_import_finished(self) -> None:
+        worker = self._model_import_worker
+        self._model_import_worker = None
+        if worker.error:
+            self._end_background_task()
+            if worker.error_details:
+                self._show_model_error_details(worker.error, worker.error_details, worker.error_hint)
+            else:
+                QMessageBox.warning(self, "Replace Model", worker.error)
+        else:
+            for asset, mesh, raw in worker.replacements:
+                asset.apply_mesh_replacement(mesh, raw)
+                self.asset_table.refresh_asset_display(asset)
+            self._end_background_task()
+            self._refresh_preview()
+            count = len(worker.replacements)
+            self._on_status_message(f"Replaced {count} {'mesh' if count == 1 else 'meshes'}. Save to keep the changes.", logging.INFO)
+        worker.deleteLater()
+
+    def _show_model_error_details(self, message: str, lines: list[str], hint: str) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Replace Model")
+        dialog.resize(800, 380)
+        layout = QVBoxLayout(dialog)
+        summary = QLabel(message)
+        summary.setTextFormat(Qt.TextFormat.PlainText)
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        details.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        details.setPlainText("\n".join(lines))
+        layout.addWidget(details, 1)
+
+        help_label = QLabel(hint)
+        help_label.setWordWrap(True)
+        layout.addWidget(help_label)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def _on_model_export_finished(self) -> None:
         worker = self._model_export_worker
@@ -685,6 +814,7 @@ class ABVMEMainWindow(QMainWindow):
         self.save_button.setEnabled(has_assets)
         self.save_action.setEnabled(has_assets and not self._active_background_tasks)
         self.export_model_action.setEnabled(bool(self.viewmodel.core) and not self._active_background_tasks)
+        self.import_model_action.setEnabled(self.export_model_action.isEnabled())
 
     def _on_edit_started(self, message: str):
         """Handle edit started"""
@@ -861,7 +991,7 @@ class ABVMEMainWindow(QMainWindow):
         return self.viewmodel.load_files_from_paths(paths)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.viewmodel.workspace_busy() or self._model_export_worker is not None:
+        if self.viewmodel.workspace_busy() or self._model_export_worker is not None or self._model_import_worker is not None:
             self._on_status_message("Wait for the current operation to finish.", logging.WARNING)
             event.ignore()
         elif self._confirm_discard_changes("Closing ABVME"):
@@ -1512,6 +1642,7 @@ class ABVMEMainWindow(QMainWindow):
         self.open_action.setEnabled(enabled)
         self.open_folder_action.setEnabled(enabled)
         self.export_model_action.setEnabled(enabled and self.viewmodel.core is not None)
+        self.import_model_action.setEnabled(self.export_model_action.isEnabled())
         self.recent_menu.setEnabled(enabled)
         self.show_all_action.setEnabled(enabled)
         self.save_action.setEnabled(enabled and self.save_button.isEnabled())

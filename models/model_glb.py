@@ -29,6 +29,10 @@ class ModelGlb:
             (asset._obj.assets_file, asset._obj.path_id): asset
             for asset in assets if asset.obj_type.name == "Texture2D"
         }
+        self.mesh_assets = {
+            (asset._obj.assets_file, asset._obj.path_id): asset
+            for asset in assets if asset.obj_type.name == "Mesh" and asset.is_changed
+        }
         self.document = {"asset": {"version": "2.0", "generator": "ABVME"}, "scene": 0}
         self.binary = bytearray()
         self.nodes = {}
@@ -204,7 +208,8 @@ class ModelGlb:
 
     def _mesh(self, node_index, renderer, pointer):
         reader = pointer.deref()
-        mesh = reader.read()
+        edited = self.mesh_assets.get((reader.assets_file, reader.path_id))
+        mesh = edited._get_readed_data() if edited else reader.read()
         handler = MeshHandler(mesh)
         handler.process()
         if not handler.m_Vertices:
@@ -244,8 +249,8 @@ class ModelGlb:
             joints = []
             for bone in bones:
                 if bone:
-                    reader = bone.deref()
-                    joint = self.nodes.get((reader.assets_file, reader.path_id))
+                    bone_reader = bone.deref()
+                    joint = self.nodes.get((bone_reader.assets_file, bone_reader.path_id))
                 else:
                     joint = None
                 if joint is None:

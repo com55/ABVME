@@ -67,6 +67,16 @@ Easy to use like [AssetStudio](https://github.com/Perfare/AssetStudio), but focu
 
 ABVME exports the hierarchy, mesh channels, submeshes, armature, weights, blend shapes, materials, textures, and supported transform animation tracks directly from loaded bundles. The GLB includes Unity material parameters and texture slots as metadata. Unity shader behavior, scripts, Animator state machines, and unsupported animation tracks require Unity-specific handling.
 
+## Replace a model from Blender
+
+1. Import the regular model GLB into Blender, including its armature. Older ABVME GLB exports work with this route.
+2. Edit the geometry and weight the new vertices to the original bones. Keep the original bone and material names. Export an uncompressed GLB with **+Y Up**, **Skinning**, and the original mesh channels enabled. Turn on **Tangents** if the original mesh has them.
+3. In ABVME, load the original mesh, renderer, and material bundles. Choose **Tools → Replace Model...** and select the edited GLB. Review the side-by-side mesh matches, check the meshes to replace, and confirm. Save the modified bundles to keep the changes.
+
+ABVME validates all mesh replacements before applying them together. It imports topology and skin weights while keeping the original skeleton, bind poses, renderers, and material slots. This route supports modern uncompressed triangle meshes with named bones and up to four weights per vertex. Blend shapes, baked collision, and multiple mesh LODs are unsupported.
+
+When a matching `OL_` outline Mesh is present, selecting the base Mesh also selects its outline. You can uncheck the outline row to skip it. ABVME verifies the original geometry and skin match, reuses outline vectors at matching positions, and computes them for new positions.
+
 ## TODO
 - [x] Mesh preview and OBJ export
 - [x] CRC Corrector - Make CRC32 the same as the original file after modification

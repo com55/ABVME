@@ -45,3 +45,29 @@ class ModelExportWorker(QThread):
         except Exception as exc:
             self.error = str(exc)
             log.exception("Model export failed")
+
+
+class ModelImportWorker(QThread):
+    def __init__(self, assets, glb: Path, matches, parent=None):
+        super().__init__(parent)
+        self.assets = assets
+        self.glb = glb
+        self.matches = matches
+        self.replacements = []
+        self.error = None
+        self.error_details: list[str] = []
+        self.error_hint = ""
+
+    def run(self):
+        try:
+            from models.model_mesh_replace import ModelReplacementError, prepare_model_replacements
+
+            try:
+                self.replacements = prepare_model_replacements(self.assets, self.glb, self.matches)
+            except ModelReplacementError as exc:
+                self.error_details = exc.details
+                self.error_hint = exc.hint
+                raise
+        except Exception as exc:
+            self.error = str(exc)
+            log.exception("Model import failed")

@@ -286,6 +286,14 @@ class AssetInfo:
     def mark_saved(self) -> None:
         self._saved_revision = self._revision
 
+    def apply_mesh_replacement(self, mesh, raw: bytes) -> None:
+        self._obj.set_raw_data(raw)
+        self._readed_data = mesh
+        self.is_changed = True
+        self._next_revision += 1
+        self._revision = self._next_revision
+        self._invalidate_preview()
+
     def revert(self) -> bool:
         if not self.is_changed:
             return False
