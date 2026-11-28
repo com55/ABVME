@@ -29,9 +29,8 @@ from models.texture_replace_options import (
 )
 
 _PREVIEW_MIN = 200
-# Fixed B+C width: label column + gap + field column.
-_OPTIONS_WIDTH = 300
-_FIELD_WIDTH = 175
+_FIELD_WIDTH = 210
+_OPTIONS_WIDTH = _FIELD_WIDTH + 140
 _PREVIEW_STYLE = (
     "QLabel#texturePreviewImage {"
     " background-color: #252526;"
@@ -138,7 +137,6 @@ class TextureReplaceDialog(QDialog):
 
         # B+C — fixed width; does not grow on resize.
         self.options_panel = QWidget()
-        self.options_panel.setFixedWidth(_OPTIONS_WIDTH)
         self.options_panel.setSizePolicy(
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Expanding,
@@ -248,6 +246,7 @@ class TextureReplaceDialog(QDialog):
         buttons.addWidget(self.replace_button)
         right.addLayout(buttons)
 
+        self.options_panel.setFixedWidth(max(_OPTIONS_WIDTH, right.minimumSize().width()))
         root.addWidget(self.options_panel, stretch=0)
 
     def always_show_checked(self) -> bool:
