@@ -5,7 +5,7 @@ Asset Table Widget - View component for displaying asset list
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QHeaderView,
@@ -29,6 +29,26 @@ _COL_PATH_ID = 2
 _COL_CONTAINER = 3
 _COL_SIZE = 4
 _COL_SOURCE = 5
+
+
+class _AssetTable(QTableWidget):
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        shift = Qt.KeyboardModifier.ShiftModifier
+        if not event.modifiers() & shift:
+            super().wheelEvent(event)
+            return
+
+        pixels = event.pixelDelta()
+        angles = event.angleDelta()
+        horizontal = QWheelEvent(
+            event.position(), event.globalPosition(),
+            QPoint(pixels.x() or pixels.y(), 0),
+            QPoint(angles.x() or angles.y(), 0),
+            event.buttons(), event.modifiers() & ~shift,
+            event.phase(), event.inverted(), event.source(), event.pointingDevice(),
+        )
+        super().wheelEvent(horizontal)
+        event.setAccepted(horizontal.isAccepted())
 
 
 class _ByteSizeItem(QTableWidgetItem):
@@ -74,7 +94,7 @@ class AssetTableWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         
         # Create table
-        self.table = QTableWidget()
+        self.table = _AssetTable()
         self.table.setColumnCount(len(_HEADERS))
         self.table.setHorizontalHeaderLabels(_HEADERS)
         
