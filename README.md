@@ -63,7 +63,7 @@ Easy to use like [AssetStudio](https://github.com/Perfare/AssetStudio), but focu
 
 1. Open the prefab bundle together with its mesh, material, texture, and animation bundles.
 2. Choose **Tools → Export Model...**, select the model hierarchy, and choose a destination GLB file.
-3. Import the resulting .glb with Blender’s glTF importer. Textures are embedded in the file. The accompanying `.export-info.json` lists the source bundles and any export warnings.
+3. Import the resulting .glb with Blender’s glTF importer. Textures are embedded in the file. The accompanying `.export-info.json` lists the source bundles, the Unity assets used from each bundle, and any export warnings.
 
 ABVME exports the hierarchy, mesh channels, submeshes, armature, weights, blend shapes, materials, textures, and supported transform animation tracks directly from loaded bundles. The GLB includes Unity material parameters and texture slots as metadata. Unity shader behavior, scripts, Animator state machines, and unsupported animation tracks require Unity-specific handling.
 

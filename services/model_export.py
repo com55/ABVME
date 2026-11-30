@@ -35,7 +35,7 @@ class ModelExportWorker(QThread):
                 info = {
                     "model": exporter.document["nodes"][exporter.paths[""]]["name"],
                     "output": self.destination.name,
-                    "sourceFiles": sorted(exporter.sources, key=str.casefold),
+                    "sourceAssets": exporter.source_assets(),
                     "warnings": self.warnings,
                 }
                 info_file = export_info_path(temporary)

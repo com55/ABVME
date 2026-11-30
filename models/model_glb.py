@@ -42,15 +42,37 @@ class ModelGlb:
         self.materials = {}
         self.textures = {}
         self.warnings = set()
-        self.sources = set()
+        self._source_assets = {}
         self._source_paths = {
             asset._obj.assets_file: asset.source_path for asset in assets if asset.source_path
         }
+        self._source_containers = {
+            (asset._obj.assets_file, asset._obj.path_id): asset.container
+            for asset in assets if asset.container
+        }
 
-    def _record_source(self, reader):
+    def _record_source(self, reader, name):
         path = self._source_paths.get(reader.assets_file)
         if path:
-            self.sources.add(path)
+            key = reader.assets_file, reader.path_id
+            entry = {
+                "type": reader.type.name,
+                "name": name,
+                "pathId": str(reader.path_id),
+                "serializedFile": reader.assets_file.name,
+            }
+            if container := self._source_containers.get(key):
+                entry["container"] = container
+            self._source_assets.setdefault(path, {})[key] = entry
+
+    def source_assets(self):
+        return {
+            path: sorted(
+                self._source_assets[path].values(),
+                key=lambda asset: (asset["type"], asset["name"].casefold(), asset["serializedFile"], asset["pathId"]),
+            )
+            for path in sorted(self._source_assets, key=str.casefold)
+        }
 
     def _append(self, collection, value):
         entries = self.document.setdefault(collection, [])
@@ -84,8 +106,8 @@ class ModelGlb:
         transform = reader.read()
         game_object = transform.m_GameObject.deref()
         go = game_object.read()
-        self._record_source(reader)
-        self._record_source(game_object)
+        self._record_source(reader, go.m_Name)
+        self._record_source(game_object, go.m_Name)
         x, y, z = _xyz(transform.m_LocalPosition)
         rotation = transform.m_LocalRotation
         item = {
@@ -101,13 +123,13 @@ class ModelGlb:
         if "SkinnedMeshRenderer" in components:
             renderer = components["SkinnedMeshRenderer"].read()
             if renderer.m_Mesh:
-                self._record_source(components["SkinnedMeshRenderer"])
+                self._record_source(components["SkinnedMeshRenderer"], go.m_Name)
                 self.renderers.append((index, renderer, renderer.m_Mesh))
         if "MeshRenderer" in components and "MeshFilter" in components:
             pointer = components["MeshFilter"].read().m_Mesh
             if pointer:
-                self._record_source(components["MeshFilter"])
-                self._record_source(components["MeshRenderer"])
+                self._record_source(components["MeshFilter"], go.m_Name)
+                self._record_source(components["MeshRenderer"], go.m_Name)
                 self.renderers.append((index, components["MeshRenderer"].read(), pointer))
         children = []
         for child in transform.m_Children:
@@ -129,7 +151,7 @@ class ModelGlb:
             texture = edited._get_readed_data() if edited and edited.is_changed else reader.read()
             image = BytesIO()
             texture.image.save(image, format="PNG")
-            self._record_source(reader)
+            self._record_source(reader, texture.m_Name)
             image_index = self._append("images", {
                 "name": texture.m_Name, "mimeType": "image/png", "bufferView": self._view(image.getvalue()),
             })
@@ -175,7 +197,7 @@ class ModelGlb:
             info.update(alphaMode="MASK", alphaCutoff=min(1., max(0., floats.get("_Cutoff", 0.5))))
         elif floats.get("_Surface") == 1 or floats.get("_Mode", 0) >= 2 or tint[3] < 1:
             info["alphaMode"] = "BLEND"
-        self._record_source(reader)
+        self._record_source(reader, material.m_Name)
         self.materials[key] = self._append("materials", info)
         return self.materials[key]
 
@@ -314,7 +336,7 @@ class ModelGlb:
                 ]
             primitives.append(primitive)
         if primitives:
-            self._record_source(reader)
+            self._record_source(reader, mesh.m_Name)
             output = {
                 "name": mesh.m_Name,
                 "primitives": primitives,
@@ -357,7 +379,7 @@ class ModelGlb:
                     "interpolation": "LINEAR",
                 })
             if channels:
-                self._record_source(asset._obj)
+                self._record_source(asset._obj, asset.name)
                 self._append("animations", {"name": asset.name, "channels": channels, "samplers": samplers})
 
     def export(self, root, destination: Path) -> Path:
