@@ -264,12 +264,14 @@ class ModelGlb:
             ], dtype="<f4")
             bind[:, 0, :] *= -1
             bind[:, :, 0] *= -1
+            indices = np.asarray(handler.m_BoneIndices)
+            # Unity can omit weights when each vertex has one joint index,
+            # even when different vertices are attached to different joints.
             weights = (
                 np.ones((count, 1), dtype="<f4")
-                if handler.m_BoneWeights is None and len(joints) == 1
+                if handler.m_BoneWeights is None and indices.shape == (count, 1)
                 else np.asarray(handler.m_BoneWeights, dtype="<f4")
             )
-            indices = np.asarray(handler.m_BoneIndices)
             if weights.ndim != 2 or len(weights) != count or indices.shape != weights.shape or weights.shape[1] > 4:
                 raise ValueError(f"Skin channels for '{mesh.m_Name}' do not match its vertices.")
             padding = 4 - weights.shape[1]
